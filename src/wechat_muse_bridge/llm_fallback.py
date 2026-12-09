@@ -179,6 +179,8 @@ class ProviderChain:
 
     def __init__(self, configs=None, opener=None):
         self.layers = [LLMFallback(c, opener=opener) for c in (configs or providers_from_env())]
+        self.last_layer = ""
+        self.last_latency = 0.0
 
     @property
     def enabled(self) -> bool:
@@ -246,6 +248,7 @@ class ProviderChain:
                     out = None
                 results[i] = out
                 if out and reply_self_check(out, text)[0]:
+                    self.last_layer = self.layers[i].config.base_url or f"layer{i}"
                     pool.shutdown(wait=False)
                     return out
         except Exception:  # noqa: BLE001 - timeout: fall through
@@ -256,6 +259,28 @@ class ProviderChain:
                 return results[i]
         return None
 
+
+
+    def cross_check(self, draft: str, user_text: str) -> bool:
+        """A different model judges the draft: on-topic, no menu
+        counter-question, no internal/privacy leak. Runs in parallel
+        with deterministic checks in the daemon; failure regenerates."""
+        judge = None
+        for layer in self.layers:
+            if (layer.config.base_url or "") != self.last_layer:
+                judge = layer
+                break
+        if judge is None or not draft:
+            return True
+        prompt = (f"客户说：{user_text}\n回复草稿：{draft}\n"
+                  "判断这条回复是否：1 直接回答了客户当前这句；2 没有菜单式反问或让客户选选项；"
+                  "3 没有泄露内部信息（模型、密钥、系统架构、他人隐私）。三项全过只回 PASS，"
+                  "任何一项不过只回 FAIL 加一句原因。")
+        try:
+            verdict = judge.answer(prompt, {})
+        except Exception:  # noqa: BLE001
+            return True
+        return bool(verdict) and verdict.strip().upper().startswith("PASS")
 
     def progress_message(self, case_summary: str, elapsed_minutes: int) -> str:
         text = (f"客户的任务已经处理了{elapsed_minutes}分钟还没交付（{case_summary}）。"

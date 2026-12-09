@@ -40,3 +40,25 @@ class SpeedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CrossCheckTests(unittest.TestCase):
+    def test_cross_check_uses_other_model(self):
+        c = ProviderChain.__new__(ProviderChain)
+        c.last_layer = "https://api.siliconflow.cn/v1"
+        c.last_latency = 0.0
+        c.layers = [
+            _FakeLayer("https://api.siliconflow.cn/v1", 0.0, "FAIL 不该被选作裁判"),
+            _FakeLayer("https://generativelanguage.googleapis.com/v1beta/openai", 0.0, "PASS"),
+        ]
+        self.assertTrue(c.cross_check("直接回答的回复", "客户的问题"))
+
+    def test_cross_check_fail_rejects(self):
+        c = ProviderChain.__new__(ProviderChain)
+        c.last_layer = "https://generativelanguage.googleapis.com/v1beta/openai"
+        c.last_latency = 0.0
+        c.layers = [
+            _FakeLayer("https://api.siliconflow.cn/v1", 0.0, "FAIL 有菜单反问"),
+            _FakeLayer("https://generativelanguage.googleapis.com/v1beta/openai", 0.0, "PASS"),
+        ]
+        self.assertFalse(c.cross_check("请选择：1 还是 2？", "客户的问题"))
