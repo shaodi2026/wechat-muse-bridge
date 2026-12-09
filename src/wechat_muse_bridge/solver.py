@@ -52,9 +52,10 @@ def download_with_ladder(descriptor, expected_size, opener=None,
                          deadline_seconds=600, chunk=100000, on_attempt=None):
     """Try each route with bounded Range chunks until complete.
 
-    Returns (bytes, route_name) or (best_partial, None). A route whose
-    Content-Range total is smaller than expected is abandoned early —
-    it can never complete.
+    Returns (bytes, route_name) or (best_partial, None). The CDN
+    Content-Range total is authoritative: when it is smaller than the
+    expected size the object may still be complete (mid_size can
+    overstate), so the route finishes at the remote total.
     """
     opener = opener or urllib.request.build_opener()
     total = expected_size + ((-expected_size) % 16) if expected_size else 0
@@ -73,14 +74,18 @@ def download_with_ladder(descriptor, expected_size, opener=None,
             try:
                 with opener.open(req, timeout=60) as resp:
                     crange = resp.headers.get("Content-Range", "")
-                    if total and "/" in crange:
+                    if "/" in crange:
                         try:
                             remote_total = int(crange.rsplit("/", 1)[1])
-                            if remote_total < total:
+                            if remote_total > 0 and (not total or remote_total < total):
+                                # CDN Content-Range total is authoritative:
+                                # a complete object can be far smaller than
+                                # mid_size (photo #2: 174,720 vs 1,090,937).
+                                # Accept the remote total and finish at it
+                                # instead of abandoning a complete object.
                                 if on_attempt:
-                                    on_attempt(route, f"route object {remote_total} < expected {total}, abandoning route")
-                                buf = b""
-                                break
+                                    on_attempt(route, f"remote total {remote_total} authoritative (expected {total})")
+                                total = remote_total
                         except ValueError:
                             pass
                     buf += resp.read()

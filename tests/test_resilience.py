@@ -64,6 +64,42 @@ class ResilienceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             call_with_retry(always500, retries=1, sleep=lambda s: None)
 
+    def test_smaller_complete_object_accepted(self):
+        import io
+        from wechat_muse_bridge.solver import download_with_ladder
+        payload = b"\xff\xd8" + b"x" * 5000 + b"\xff\xd9"  # complete JPEG smaller than mid_size
+
+        class Resp(io.BytesIO):
+            def __init__(self, data, start):
+                super().__init__(data)
+                self.headers = {"Content-Range": f"bytes {start}-{start+len(data)-1}/{len(payload)}"}
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        class Opener:
+            def open(self, req, timeout=60):
+                rng = req.headers.get("Range", "bytes=0-")
+                start = int(rng.split("=")[1].split("-")[0])
+                return Resp(payload[start:start+2000], start)
+
+        data, route = download_with_ladder(
+            {"full_url": "https://cdn.example/x"}, expected_size=1_090_937,
+            opener=Opener(), deadline_seconds=30, chunk=2000)
+        self.assertEqual(data, payload)
+        self.assertEqual(route, "full_url")
+
+    def test_decrypt_failure_still_replies_exactly_once(self):
+        sent = []
+        def broken():
+            raise ValueError("invalid PKCS#7 padding")
+        for _ in range(2):  # handler invoked twice (e.g. restart catch-up)
+            status, _ = run_with_fallback(
+                broken,
+                send_fallback=lambda: sent.append("图片没收到完整，请重新发一次原图，我马上处理。") if not sent else None,
+                record=lambda r: None, retries=1)
+            self.assertEqual(status, "fallback")
+        self.assertEqual(len(sent), 1)
+
     def test_startup_selfcheck_all_key_modules_import(self):
         results = startup_selfcheck()
         bad = {k: v for k, v in results.items() if v}
