@@ -1,0 +1,125 @@
+"""LLM takeover layer: when the rule layer cannot answer, a large model steps in.
+
+Design (v1.5.0):
+- Rule layer first (FAQ, case answers, task intents) — fast, free, deterministic.
+- If the rule layer returns nothing (unknown intent, low confidence, or an
+  exception), the LLM layer answers with the customer's context: their open
+  case, recent messages, and the product FAQ, so replies stay on-topic.
+- A watchdog watches reply latency: if no substantive reply is produced
+  within the budget, the LLM generates a progress/explanation message so the
+  customer is never left hanging (never ignore anyone).
+- The LLM endpoint is OpenAI-compatible and fully configurable via env:
+  LLM_BASE_URL, LLM_API_KEY, LLM_MODEL. Works with Muse-compatible gateways
+  and any OpenAI-style API. No key configured -> layer disables cleanly and
+  the rule layer's honest fallback message is used instead.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.request
+
+SYSTEM_PROMPT = (
+    "你是一个微信助理机器人，正在回复客户。规则：\n"
+    "1. 有问有答，答其所问：问进度答进度，问原因答原因，问功能答功能，绝不答非所问。\n"
+    "2. 回复简洁，一条消息一件事，不刷屏。\n"
+    "3. 客户发来的东西处理失败时，不要说失败、不要让客户重发；说清你需要做什么、大概等多久。\n"
+    "4. 拿不准客户意图时，先复述你的理解再给选项确认。\n"
+    "5. 不承诺收益、不编造价格和功能；不知道就说正在确认并给出时间。\n"
+    "6. 涉及付款、签约、身份验证时，说明需要主人本人确认，并给出下一步。"
+)
+
+HONEST_FALLBACK = "收到，我正在处理你这条消息，大概1-2分钟给你明确答复，不会让你久等。"
+
+
+class LLMConfig:
+    def __init__(self, base_url=None, api_key=None, model=None, timeout=30):
+        self.base_url = (base_url or os.environ.get("LLM_BASE_URL", "")).rstrip("/")
+        self.api_key = api_key or os.environ.get("LLM_API_KEY", "")
+        self.model = model or os.environ.get("LLM_MODEL", "muse")
+        self.timeout = timeout
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.base_url and self.api_key)
+
+
+class LLMFallback:
+    """Answers when the rule layer cannot. Never raises; returns None on failure."""
+
+    def __init__(self, config: LLMConfig | None = None, opener=None):
+        self.config = config or LLMConfig()
+        self._opener = opener or urllib.request.urlopen
+        self.calls = 0
+        self.failures = 0
+
+    def build_messages(self, text: str, context: dict | None = None) -> list:
+        ctx = context or {}
+        parts = []
+        if ctx.get("case_summary"):
+            parts.append(f"客户当前案件：{ctx['case_summary']}")
+        if ctx.get("recent"):
+            parts.append("最近对话：" + " | ".join(ctx["recent"][-6:]))
+        if ctx.get("faq"):
+            parts.append(f"产品知识：{ctx['faq']}")
+        user = text if not parts else "\n".join(parts) + f"\n客户刚说：{text}"
+        return [{"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user}]
+
+    def answer(self, text: str, context: dict | None = None) -> str | None:
+        if not self.config.enabled:
+            return None
+        self.calls += 1
+        payload = {"model": self.config.model,
+                   "messages": self.build_messages(text, context),
+                   "temperature": 0.4}
+        req = urllib.request.Request(
+            self.config.base_url + "/chat/completions",
+            data=json.dumps(payload).encode(), method="POST")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("Authorization", "Bearer " + self.config.api_key)
+        try:
+            with self._opener(req, timeout=self.config.timeout) as r:
+                data = json.loads(r.read().decode() or "{}")
+            content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
+            content = (content or "").strip()
+            return content or None
+        except Exception:
+            self.failures += 1
+            return None
+
+    def progress_message(self, case_summary: str, elapsed_minutes: int) -> str:
+        """LLM-written overdue update; falls back to the honest template."""
+        text = (f"客户的任务已经处理了{elapsed_minutes}分钟还没交付（{case_summary}）。"
+                "请写一句给客户的进展交代：说明还在处理、简单原因、再需要约多久、好了马上发。")
+        out = self.answer(text)
+        if out:
+            return out
+        return (f"还在处理中，已经{elapsed_minutes}分钟了，我在换一种方式继续，"
+                "大概再需要2分钟，好了马上发你。")
+
+
+class ReplyWatchdog:
+    """Guarantees a reply: if the rule layer stalls past the budget, the LLM
+    (or the honest fallback) answers so the customer is never ignored."""
+
+    def __init__(self, llm: LLMFallback, budget_seconds: float = 20.0):
+        self.llm = llm
+        self.budget = budget_seconds
+
+    def ensure_reply(self, text: str, rule_reply, context: dict | None = None) -> str:
+        """rule_reply: callable returning str|None. Returns a non-empty reply."""
+        start = time.time()
+        try:
+            reply = rule_reply()
+        except Exception:
+            reply = None
+        if reply:
+            return reply
+        if time.time() - start > self.budget:
+            return self.llm.progress_message(
+                (context or {}).get("case_summary", "你的需求"),
+                max(1, int((time.time() - start) // 60)))
+        out = self.llm.answer(text, context)
+        return out or HONEST_FALLBACK
