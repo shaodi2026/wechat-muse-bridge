@@ -442,6 +442,28 @@ class IlinkClient:
             "download_url": str(grant.get("download_url") or ""),
         }
 
+    def send_video(self, to_user_id: str, video_bytes: bytes, context_token: str = "",
+                   thumb_bytes: bytes | None = None) -> dict:
+        """Send a video message; optional thumbnail is uploaded and attached."""
+        media = self.upload_media(video_bytes, to_user_id, MEDIA_VIDEO)
+        item = {"type": 5, "video_item": {"media": media, "video_size": len(video_bytes)}}
+        if thumb_bytes:
+            item["video_item"]["thumb_media"] = self.upload_media(thumb_bytes, to_user_id, MEDIA_IMAGE)
+        return self._send_items(to_user_id, [item], context_token)
+
+    def send_file(self, to_user_id: str, file_bytes: bytes, file_name: str, context_token: str = "") -> dict:
+        """Send a file message."""
+        media = self.upload_media(file_bytes, to_user_id, MEDIA_FILE)
+        item = {"type": 4, "file_item": {"media": media, "file_name": file_name, "len": len(file_bytes)}}
+        return self._send_items(to_user_id, [item], context_token)
+
+    def _send_items(self, to_user_id: str, items: list, context_token: str = "") -> dict:
+        msg = {"from_user_id": "", "to_user_id": to_user_id,
+               "client_id": f"openclaw-weixin:{int(time.time()*1000)}-{uuid.uuid4().hex[:8]}",
+               "message_type": 2, "message_state": 2, "context_token": context_token,
+               "item_list": items}
+        return self._request(self.config.send_message_path, {"msg": msg})
+
     def send_media(self, to_user: str, data: bytes, media_type: str = "image",
                    filename: str = "media.bin", context_token: str = "") -> SendResult:
         media = self.upload_media(data, media_type=media_type, filename=filename,
@@ -497,3 +519,4 @@ class BackoffPolicy:
     @property
     def failures(self) -> int:
         return self._failures
+

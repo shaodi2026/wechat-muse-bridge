@@ -235,3 +235,30 @@ def answer_question(text, store, customer):
     # clarify: restate understanding, ask to confirm — never off-topic
     snippet = (text or "").strip()[:20]
     return f"你说的「{snippet}」我理解了。你是想让我帮你处理这件事吗？回「是」我就开始，或者直接告诉我想做成什么样。"
+
+# ---- FAQ answers for the questions real users ask most (from public comment
+# ---- research: ban risk, VPN, 24h availability, reply speed, two accounts).
+FAQ_ANSWERS = {
+    "ban": "走的是微信官方 iLink 接口，不是外挂协议。正常使用（不群发、不刷屏、不营销骚扰）风险低；但任何自动化都有账号风险，我们已内置频率限制和敏感词拦截，把风险压到最低。最终风险由使用者自行承担，这一条我们写在说明里，不藏着。",
+    "vpn": "不用挂梯子，也不用一直开着手机后台。程序跑在你自己的电脑或云端，微信只负责收发消息，你手机正常用就行。",
+    "hours": "程序运行期间全天候在线：断线会自动重连，消息有持久队列不丢。严格说电脑关机或程序停了就暂停，重启后自动恢复并补发积压消息。",
+    "speed": "收到消息立刻先回一句确认，简单问题秒级出结果；要生成图片、查资料这类重活会先告诉你大概等几分钟，好了马上发你，超时还会主动汇报进展。",
+    "accounts": "只需要你自己的一个微信号，扫码绑定后就是你和这个助理的专属对话，不需要第二个号。",
+    "price": "基础版免费。专业版有 60 天免费试用，之后个人版 10 元/月或 99 元买断；商家版 299 元，企业版另议。试用到期前会提前提醒，不会自动扣费。",
+}
+_FAQ_KEYS = [
+    ("ban", ("封号", "封", "会不会被封", "风险", "安全吗")),
+    ("vpn", ("梯子", "翻墙", "魔法", "后台", "挂着")),
+    ("hours", ("24小时", "全天", "一直在线", "断线", "重连")),
+    ("speed", ("回复慢", "多快", "速度", "等多久", "几分钟")),
+    ("accounts", ("两个微信", "两个号", "小号", "几个号")),
+    ("price", ("多少钱", "收费", "免费吗", "价格", "付费")),
+]
+
+def faq_answer(text: str) -> str | None:
+    t = (text or "").strip()
+    for key, words in _FAQ_KEYS:
+        if any(w in t for w in words):
+            return FAQ_ANSWERS[key]
+    return None
+
