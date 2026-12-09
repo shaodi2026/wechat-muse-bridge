@@ -1,0 +1,42 @@
+"""Speed: model routing + parallel race (2026-12-10 07:01)."""
+import time
+import unittest
+
+from wechat_muse_bridge.llm_fallback import LLMConfig, ProviderChain
+
+
+class _FakeLayer:
+    def __init__(self, base_url, delay, reply):
+        self.config = LLMConfig(base_url=base_url, api_key="x", model="m")
+        self.delay, self.reply = delay, reply
+    def answer(self, text, context=None):
+        time.sleep(self.delay)
+        return self.reply
+
+
+class SpeedTests(unittest.TestCase):
+    def _chain(self):
+        c = ProviderChain.__new__(ProviderChain)
+        c.layers = [
+            _FakeLayer("https://api.siliconflow.cn/v1", 2.0, "慢模型的回答"),
+            _FakeLayer("https://generativelanguage.googleapis.com/v1beta/openai", 0.2, "快模型的回答"),
+        ]
+        return c
+
+    def test_simple_question_uses_fast_layer(self):
+        out = self._chain().answer_routed("你好")
+        self.assertEqual(out, "快模型的回答")
+
+    def test_complex_question_keeps_quality_order(self):
+        out = self._chain().answer_routed("帮我分析一下这个方案为什么不行")
+        self.assertEqual(out, "慢模型的回答")
+
+    def test_parallel_first_good_answer_wins(self):
+        t0 = time.time()
+        out = self._chain().answer_parallel("你好")
+        self.assertEqual(out, "快模型的回答")
+        self.assertLess(time.time() - t0, 1.5)
+
+
+if __name__ == "__main__":
+    unittest.main()

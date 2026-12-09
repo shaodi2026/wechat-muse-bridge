@@ -93,6 +93,7 @@ class LLMFallback:
             self.failures += 1
             return None
 
+
     def progress_message(self, case_summary: str, elapsed_minutes: int) -> str:
         """LLM-written overdue update; falls back to the honest template."""
         text = (f"客户的任务已经处理了{elapsed_minutes}分钟还没交付（{case_summary}）。"
@@ -203,6 +204,58 @@ class ProviderChain:
                 return out2
             return out
         return None
+
+    FAST_FIRST = ("groq", "gemini")
+    COMPLEX_HINTS = ("分析", "为什么", "怎么", "方案", "翻译", "写一", "规划", "对比", "解释")
+
+    def answer_routed(self, text: str, context: dict | None = None) -> str | None:
+        """Model routing: simple questions go to the fastest layer first;
+        complex ones keep the quality-first order."""
+        simple = len(text or "") <= 40 and not any(h in (text or "") for h in self.COMPLEX_HINTS)
+        if not simple or len(self.layers) < 2:
+            return self.answer(text, context)
+        fast = [l for l in self.layers
+                if any(f in (l.config.base_url or "") for f in ("groq", "generativelanguage"))]
+        ordered = fast + [l for l in self.layers if l not in fast]
+        saved, self.layers = self.layers, ordered
+        try:
+            return self.answer(text, context)
+        finally:
+            self.layers = saved
+
+    def answer_parallel(self, text: str, context: dict | None = None,
+                        budget_seconds: float = 20.0) -> str | None:
+        """All layers work at once; the first self-check-passing answer
+        wins. A slow layer never blocks: after 3s the others are already
+        running with the full context packet (3s takeover rule)."""
+        if not self.layers:
+            return None
+        if len(self.layers) == 1:
+            return self.answer(text, context)
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        results: dict[int, str | None] = {}
+        pool = ThreadPoolExecutor(max_workers=len(self.layers))
+        futs = {pool.submit(layer.answer, text, context): i
+                for i, layer in enumerate(self.layers)}
+        try:
+            for fut in as_completed(futs, timeout=budget_seconds):
+                i = futs[fut]
+                try:
+                    out = fut.result()
+                except Exception:  # noqa: BLE001
+                    out = None
+                results[i] = out
+                if out and reply_self_check(out, text)[0]:
+                    pool.shutdown(wait=False)
+                    return out
+        except Exception:  # noqa: BLE001 - timeout: fall through
+            pass
+        pool.shutdown(wait=False)
+        for i in sorted(results):
+            if results[i]:
+                return results[i]
+        return None
+
 
     def progress_message(self, case_summary: str, elapsed_minutes: int) -> str:
         text = (f"客户的任务已经处理了{elapsed_minutes}分钟还没交付（{case_summary}）。"
