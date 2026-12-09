@@ -17,4 +17,11 @@ class TestWizard(unittest.TestCase):
         self.assertTrue(w.looks_like_key("gsk_"+"a"*30))
         self.assertFalse(w.looks_like_key("hello"))
     def test_steps_count(self): self.assertEqual(len(STEPS),6)
+    def test_phone_path(self):
+        w=SetupWizard(); s=w.start("u2", phone=True)
+        self.assertIn("手机号", s); self.assertIn("bigmodel", s)
+        self.assertIn("API Keys", w.advance("u2","好了"))
+    def test_no_google_switch(self):
+        w=SetupWizard(); w.start("u3")
+        self.assertIn("手机号", w.advance("u3","我没有谷歌账号"))
 if __name__=="__main__": unittest.main()

@@ -137,6 +137,10 @@ PROVIDER_PRESETS = {
                "model": "gemini-3.5-flash-lite", "free_note": "AI Studio免费层，不用绑卡"},
     "openrouter": {"base_url": "https://openrouter.ai/api/v1", "model": "google/gemma-4-31b-it:free",
                    "free_note": "免费模型每天50次，适合兜底"},
+    "zhipu": {"base_url": "https://open.bigmodel.cn/api/paas/v4", "model": "glm-4-flash",
+              "free_note": "手机号注册，GLM-4-Flash永久免费不用充值，国内直连"},
+    "siliconflow": {"base_url": "https://api.siliconflow.cn/v1", "model": "Qwen/Qwen2.5-7B-Instruct",
+                    "free_note": "手机号注册，新用户送免费token，国内直连"},
 }
 
 
