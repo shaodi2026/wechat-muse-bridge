@@ -6,22 +6,38 @@ ilinkai.weixin.qq.com). Scan a QR code, bind the owner, chat in WeChat.
 
 Core bridge is MIT-licensed and free forever: QR login, long-poll receive,
 text send, media upload (AES-128-ECB), context-token proactive push,
-whitelist security, durable queue, burst merging, health checks.
+durable queue, burst merging, health checks. Reply policy (v1.1.0):
+every message gets an instant reply within 1s carrying a preliminary
+understanding of the need, then the substantive answer; fuzzy phrasing
+is acted on by most-likely intent (e.g. "take the text off that image"
+-> watermark removal), unclear requests get 2-3 guessed options;
+public users get tiered substantive replies, Pro triggers return an
+upgrade card, per-sender rate limits, optional strict mode. On QR bind
+success the bot first sends a greeting, then a feature list, exactly
+once, before normal Q&A.
 
 Pro features (60-day free trial): office automation (CSV/XLSX cleaning,
 invoice reconciliation, meeting actions, payroll estimate), data tidying,
 image generation/editing routes via pluggable providers, pure-Python GIF
 making, photo/video watermark removal for the owner's own media (region
 inpaint, alpha weakening, frame pipeline, optional ffmpeg for MP4),
-copywriting, daily briefings, privacy masking. Monthly licenses get
-pre-expiry reminders, a 7-day grace, automatic Pro lock, and instant
-restore on renewal.
+copywriting, daily briefings, privacy masking, call recording analysis
+(transcription + notes: conclusions/actions/key numbers/emotion trend),
+and the forward advisor (forwarded text/screenshot analysis, 3 styled
+reply options with rationales, signal alerts, identity-marked relay).
+Monthly licenses get pre-expiry reminders, a 7-day grace, automatic Pro
+lock, and instant restore on renewal.
 
 Business tier (CNY 299 lifetime): commercial use, CS templates, expanded
 whitelist. Enterprise tier (USD 999 lifetime): multi-instance, encrypted
 data vault, account balance board, money-intelligence briefings,
-website/promotion service desk, deployment assistance.
+website/promotion service desk, live call co-pilot (consent-gated local
+capture, streaming transcription, keyword/money/date/commitment alerts,
+call notes), deployment assistance. Boundaries: the bot cannot access
+WeChat call audio or read the user's private chats with third parties;
+call capture starts only on explicit owner confirmation and stops to
+zero capture; advisor relays always carry an assistant identity marker.
 
-413 tests (including randomized reference tests), local mock benchmarks,
+526 tests (including randomized reference tests), local mock benchmarks,
 bilingual README (README.md / README.en.md). No third-party dependencies.
 Real-gateway integration points are marked in the README.

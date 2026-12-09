@@ -152,7 +152,7 @@ class MockIlinkServer:
                         outer.inbound.append({
                             "msg_id": server_id,
                             "from_user_id": "bot-self",
-                            "client_msg_id": msg.get("client_msg_id", ""),
+                            "client_id": msg.get("client_id", ""),
                             "context_token": msg.get("context_token", ""),
                             "item_list": msg.get("item_list", []),
                         })

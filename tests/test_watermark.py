@@ -264,3 +264,32 @@ class TestCommandRouting(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPreserveRemove(unittest.TestCase):
+    def test_preserve_restores_covered_detail_and_keeps_outside(self):
+        w, h = 60, 40
+        orig = [(210, 205, 200) if (x + y) % 2 else (60, 65, 70)
+                for y in range(h) for x in range(w)]
+        marked = list(orig)
+        rect = wm.Rect(30, 20, 25, 15)
+        for y in range(rect.y, rect.y + rect.h):
+            for x in range(rect.x, rect.x + rect.w):
+                r, g, b = marked[y * w + x]
+                marked[y * w + x] = (int(r * 0.5 + 70), int(g * 0.5 + 70), int(b * 0.5 + 70))
+        for y in range(rect.y + 3, rect.y + 6):
+            for x in range(rect.x + 3, rect.x + 10):
+                marked[y * w + x] = (250, 250, 250)
+        fixed = wm.preserve_remove(marked, w, h, rect)
+        outside_same = all(fixed[i] == marked[i] for i in range(w * h)
+                           if not (rect.x <= i % w < rect.x + rect.w and rect.y <= i // w < rect.y + rect.h))
+        self.assertTrue(outside_same)
+        # covered checker detail largely restored (not a flat smear)
+        err = sum(abs(fixed[y * w + x][0] - orig[y * w + x][0])
+                  for y in range(rect.y + 8, rect.y + rect.h)
+                  for x in range(rect.x, rect.x + rect.w)) / (7 * rect.w)
+        self.assertLess(err, 12)
+
+    def test_default_mode_is_preserve(self):
+        import inspect
+        self.assertEqual(inspect.signature(wm.remove_watermark_png).parameters["mode"].default, "preserve")

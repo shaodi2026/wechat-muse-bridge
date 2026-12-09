@@ -130,6 +130,67 @@ def bench_watermark():
     return (time.perf_counter() - start) * 1000
 
 
+def bench_call_streaming(chunks=300):
+    """Live co-pilot: synthetic chunk -> transcript + incremental
+    analysis latency (mock transcriber, local)."""
+    from wechat_muse_bridge.plugins import call_analysis as ca
+    session = ca.CaptureSession(
+        transcriber=ca.MockTranscriber(),
+        analyzer=ca.IncrementalAnalyzer(["合同", "付款", "交付"]))
+    session.request_start()
+    session.confirm_consent()
+    frames = [ca.synthesize_chunk(0, 2, "对方",
+                                  f"第{i}段聊合同报价 {1000 + i} 元和付款安排")
+              for i in range(chunks)]
+    start = time.perf_counter()
+    for frame in frames:
+        session.feed(frame)
+    elapsed = time.perf_counter() - start
+    return elapsed / chunks * 1000, chunks / elapsed
+
+
+def bench_call_recording(segments=120):
+    """Recording analysis: 1-hour synthetic call -> full notes."""
+    from wechat_muse_bridge.plugins import call_analysis as ca
+    lines = [(i * 30, i * 30 + 25, "对方",
+              f"第{i}段确认报价 {5000 + i} 元，下周三交付")
+             for i in range(segments)]
+    audio = ca.synthesize_audio(lines)
+    start = time.perf_counter()
+    notes = ca.analyze_recording(audio)
+    elapsed = time.perf_counter() - start
+    return elapsed * 1000, len(notes.key_numbers)
+
+
+def bench_intent(n=2000):
+    """Instant-reply intent understanding latency."""
+    with tempfile.TemporaryDirectory() as d:
+        licenses = LicenseManager(d)
+        licenses.record_first_binding()
+        router = build_router(d, licenses=licenses)
+        samples = ["那个图上的字去掉", "杭州会不会下雨", "帮我弄一下",
+                   "算一下 6*7", "你好", "怎么回她这句话", "花了 50 块"]
+        start = time.perf_counter()
+        for i in range(n):
+            router.understand(samples[i % len(samples)])
+        elapsed = time.perf_counter() - start
+        return elapsed / n * 1000
+
+
+def bench_advisor(n=500):
+    """Forward advisor: analysis + 3 styled suggestions latency."""
+    from wechat_muse_bridge.plugins import advisor
+    samples = ["今天好累，不想说话", "周末一起看电影吗", "想你了",
+               "对不起，昨天是我的错"]
+    start = time.perf_counter()
+    for i in range(n):
+        text = samples[i % len(samples)]
+        analysis = advisor.analyze_message(text)
+        advisor.suggest_replies(analysis, text)
+    elapsed = time.perf_counter() - start
+    return elapsed / n * 1000
+
+
 def main():
     print("wechat-muse-bridge benchmarks (local mock measurements / 本地 mock 实测)")
     rate = bench_poll_throughput()
@@ -148,6 +209,16 @@ def main():
     print(f"- router dispatch latency: {router_ms:.2f} ms/msg")
     wm_ms = bench_watermark()
     print(f"- watermark inpaint 320x240 (70x32 region): {wm_ms:.1f} ms")
+    call_ms, call_rate = bench_call_streaming()
+    print(f"- call co-pilot streaming (mock ASR): {call_ms:.2f} ms/chunk "
+          f"({call_rate:,.0f} chunks/s)")
+    rec_ms, rec_numbers = bench_call_recording()
+    print(f"- 1h recording analysis: {rec_ms:.0f} ms "
+          f"({rec_numbers} key numbers extracted)")
+    intent_ms = bench_intent()
+    print(f"- intent understanding latency: {intent_ms:.3f} ms/msg")
+    advisor_ms = bench_advisor()
+    print(f"- advisor analysis + 3 suggestions: {advisor_ms:.2f} ms")
 
 
 if __name__ == "__main__":

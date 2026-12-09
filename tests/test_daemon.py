@@ -55,9 +55,20 @@ class TestDaemon(unittest.TestCase):
         self.server.push_inbound("owner", "你好")
         self.cycle()
         texts = [m["item_list"][0]["text_item"]["text"] for m in self.server.outbound]
-        self.assertTrue(any("收到：你好" in t for t in texts))
+        self.assertTrue(any("演示模式" in t for t in texts))
 
-    def test_stranger_denied_no_reply(self):
+    def test_stranger_gets_public_reply(self):
+        # Reply policy v1.1.0: strangers get a substantive reply.
+        self.server.push_inbound("owner", "hi")
+        self.cycle()
+        before = len(self.server.outbound)
+        self.server.push_inbound("stranger", "在吗")
+        self.cycle()
+        self.assertGreater(len(self.server.outbound), before)
+        self.assertIn("stranger", self.access.pending)
+
+    def test_stranger_denied_in_strict_mode(self):
+        self.access.set_strict_mode(True)
         self.server.push_inbound("owner", "hi")
         self.cycle()
         before = len(self.server.outbound)
@@ -78,8 +89,10 @@ class TestDaemon(unittest.TestCase):
         time.sleep(0.08)
         self.daemon.process_pending()
         new = self.server.outbound[before:]
-        self.assertEqual(len(new), 1)
-        self.assertIn("第二条\n第三条", new[0]["item_list"][0]["text_item"]["text"])
+        # One merged turn: an instant reply first, then one answer.
+        self.assertEqual(len(new), 2)
+        self.assertIn("收到", new[0]["item_list"][0]["text_item"]["text"])
+        self.assertIn("第二条\n第三条", new[1]["item_list"][0]["text_item"]["text"])
 
     def test_queue_acked_after_reply(self):
         self.server.push_inbound("owner", "hi")

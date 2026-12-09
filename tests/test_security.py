@@ -60,8 +60,14 @@ class TestAccessControl(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_default_deny(self):
+    def test_default_public(self):
+        # Reply policy v1.1.0: strangers are public users by default.
+        self.assertEqual(self.ac.decide("stranger"), "public")
+
+    def test_strict_mode_denies(self):
+        self.ac.set_strict_mode(True)
         self.assertEqual(self.ac.decide("stranger"), "deny")
+        self.assertIn("stranger", self.ac.pending)
 
     def test_unknown_recorded_pending(self):
         self.ac.decide("stranger")
@@ -82,12 +88,14 @@ class TestAccessControl(unittest.TestCase):
     def test_second_sender_not_owner(self):
         self.ac.open_bind_window(600)
         self.ac.decide("alice")
-        self.assertEqual(self.ac.decide("bob"), "deny")
+        self.assertEqual(self.ac.decide("bob"), "public")
+        self.assertNotEqual(self.ac.owner, "bob")
 
     def test_bind_window_expires(self):
         self.ac.open_bind_window(10)
         self.now[0] += 11
-        self.assertEqual(self.ac.decide("alice"), "deny")
+        self.assertEqual(self.ac.decide("alice"), "public")
+        self.assertEqual(self.ac.owner, "")
 
     def test_owner_allowed_after_bind(self):
         self.ac.open_bind_window(600)

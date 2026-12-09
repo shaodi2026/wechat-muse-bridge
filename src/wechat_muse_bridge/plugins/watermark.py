@@ -311,6 +311,72 @@ def weaken_alpha(pixels: list[Pixel], width: int, height: int, rect: Rect,
 
 # ------------------------------------------------------------- detection
 
+def preserve_remove(pixels: list[Pixel], width: int, height: int, rect: Rect,
+                    alpha: float = 0.5, overlay: int = 140) -> list[Pixel]:
+    """Remove a translucent watermark without destroying the original.
+
+    Two steps inside ``rect`` only: (1) alpha-inverse the translucent
+    overlay so covered content (text, image detail) is restored;
+    (2) diffusion-fill only the bright glyph strokes of the mark.
+    Pixels outside the rect are never touched; pixels inside keep
+    their restored detail instead of a smeared block fill.
+    """
+    out = list(pixels)
+    x0, y0 = rect.x, rect.y
+    x1, y1 = rect.x + rect.w, rect.y + rect.h
+    # Opaque saturated overlay (no recoverable detail underneath):
+    # alpha-inverse cannot restore it, so fall back to block repair.
+    saturated = 0
+    total = 0
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            r, g, b = pixels[y * width + x]
+            total += 1
+            if max(r, g, b) - min(r, g, b) > 80:
+                saturated += 1
+    if total and saturated / total > 0.5:
+        return inpaint(pixels, width, height, rect)
+
+    def idx(x: int, y: int) -> int:
+        return y * width + x
+
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            r, g, b = pixels[idx(x, y)]
+            out[idx(x, y)] = (
+                max(0, min(255, int((r - alpha * overlay) / (1 - alpha)))),
+                max(0, min(255, int((g - alpha * overlay) / (1 - alpha)))),
+                max(0, min(255, int((b - alpha * overlay) / (1 - alpha)))),
+            )
+    mask: set[tuple[int, int]] = set()
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            r, g, b = pixels[idx(x, y)]
+            if r > 205 and g > 205 and b > 205 and max(r, g, b) - min(r, g, b) < 25:
+                mask.add((x, y))
+    grown = set(mask)
+    for (x, y) in mask:
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < width and 0 <= ny < height:
+                grown.add((nx, ny))
+    mask = grown
+    for _ in range(300):
+        if not mask:
+            break
+        for (x, y) in list(mask):
+            vals = []
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < width and 0 <= ny < height and (nx, ny) not in mask:
+                    vals.append(out[idx(nx, ny)])
+            if vals:
+                out[idx(x, y)] = tuple(
+                    sum(v[c] for v in vals) // len(vals) for c in range(3))
+                mask.discard((x, y))
+    return out
+
+
 @dataclass
 class RegionSuggestion:
     name: str
@@ -368,7 +434,7 @@ def detect_corners(pixels: list[Pixel], width: int, height: int,
 # ------------------------------------------------------------------- photo
 
 def remove_watermark_png(data: bytes, region_spec: str = "",
-                         mode: str = "inpaint") -> tuple[bytes, str]:
+                         mode: str = "preserve") -> tuple[bytes, str]:
     """Remove a watermark from PNG bytes. Returns (png_bytes, report)."""
     try:
         width, height, pixels = decode_png(data)
@@ -390,9 +456,12 @@ def remove_watermark_png(data: bytes, region_spec: str = "",
     if mode == "weaken":
         out, grade, alpha = weaken_alpha(pixels, width, height, rect)
         report = f"{source}；半透明减弱 alpha={alpha:.2f}；效果：{grade}。"
-    else:
+    elif mode == "inpaint":
         out = inpaint(pixels, width, height, rect)
-        report = f"{source}；区域修复完成（区域外像素未改动）。"
+        report = f"{source}；区域填充修复完成（兜底模式，细节有损失；区域外像素未改动）。"
+    else:
+        out = preserve_remove(pixels, width, height, rect)
+        report = f"{source}；保真去水印完成（反算还原加笔画修复，区域外像素未改动）。"
     return encode_png(width, height, out), report + "\n" + COMPLIANCE_NOTE
 
 
@@ -575,7 +644,7 @@ def _region_mean_abs_diff(a: list[Pixel], b: list[Pixel], width: int,
 
 
 def process_frames(frames: list[list[Pixel]], width: int, height: int,
-                   rect: Rect, mode: str = "inpaint") -> tuple[list[list[Pixel]], float]:
+                   rect: Rect, mode: str = "preserve") -> tuple[list[list[Pixel]], float]:
     """Repair the same region on every frame; return (frames, flicker).
 
     Flicker = mean inter-frame change inside the repaired region minus
@@ -586,8 +655,10 @@ def process_frames(frames: list[list[Pixel]], width: int, height: int,
     for frame in frames:
         if mode == "weaken":
             repaired, _, _ = weaken_alpha(frame, width, height, rect)
-        else:
+        elif mode == "inpaint":
             repaired = inpaint(frame, width, height, rect, smooth_passes=10)
+        else:
+            repaired = preserve_remove(frame, width, height, rect)
         out.append(repaired)
     if len(frames) < 2:
         return out, 0.0
@@ -599,7 +670,7 @@ def process_frames(frames: list[list[Pixel]], width: int, height: int,
 
 
 def remove_watermark_gif(data: bytes, region_spec: str = "",
-                         mode: str = "inpaint") -> tuple[bytes, str]:
+                         mode: str = "preserve") -> tuple[bytes, str]:
     width, height, frames, delays = decode_gif(data)
     if region_spec.strip():
         rect = parse_region(region_spec, width, height)
@@ -619,7 +690,7 @@ def remove_watermark_gif(data: bytes, region_spec: str = "",
 
 
 def remove_watermark_frames(png_frames: list[bytes], region_spec: str = "",
-                            mode: str = "inpaint") -> tuple[list[bytes], str]:
+                            mode: str = "preserve") -> tuple[list[bytes], str]:
     """Frame-sequence mode: PNG frames in, repaired PNG frames out."""
     if not png_frames:
         raise WatermarkError("帧序列为空")
@@ -645,7 +716,7 @@ def remove_watermark_frames(png_frames: list[bytes], region_spec: str = "",
 
 
 def remove_watermark_mp4(data: bytes, region_spec: str = "",
-                         mode: str = "inpaint",
+                         mode: str = "preserve",
                          ffmpeg: str | None = None) -> tuple[bytes, str]:
     """MP4 via the optional ffmpeg provider (never faked in pure Python)."""
     exe = ffmpeg if ffmpeg is not None else shutil.which("ffmpeg")

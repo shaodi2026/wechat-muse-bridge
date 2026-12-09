@@ -162,12 +162,22 @@ def cmd_poll(args) -> int:
                                         "enterprise": PAY_URL_ENTERPRISE})
         handler = RouterHandler(router, data_dir=_data_dir(args),
                                 provider=default_provider(),
-                                media_fetcher=client.download_media)
+                                media_fetcher=client.download_media,
+                                access=access)
+    call_session = getattr(handler, "router", None)
+    call_session = getattr(call_session, "call_session", None)
+    audio_path = os.environ.get("WMB_CALL_AUDIO_FILE", "")
+    audio_source = None
+    if audio_path:
+        from .plugins.call_analysis import FileAudioSource
+        audio_source = FileAudioSource(audio_path)
     daemon = BridgeDaemon(client, queue, access, audit, handler, licenses=licenses,
                           pay_url_monthly=PAY_URL_MONTHLY,
                           pay_url_lifetime=PAY_URL_LIFETIME,
                           pay_url_business=PAY_URL_BUSINESS,
-                          pay_url_enterprise=PAY_URL_ENTERPRISE)
+                          pay_url_enterprise=PAY_URL_ENTERPRISE,
+                          call_session=call_session,
+                          audio_source=audio_source)
     print("守护进程启动（Ctrl+C 停止）")
     try:
         daemon.run_forever(max_cycles=args.max_cycles)
@@ -281,8 +291,15 @@ def cmd_demo(args) -> int:
         daemon.process_pending()
         _time.sleep(0.15)
         daemon.process_pending()
+        server.push_inbound("owner-wx", "那个图上的字去掉")
+        daemon.poll_once()
+        daemon.process_pending()
+        _time.sleep(0.15)
+        daemon.process_pending()
         server.push_inbound("stranger-wx", "在吗")
         daemon.poll_once()
+        daemon.process_pending()
+        _time.sleep(0.15)
         daemon.process_pending()
         for msg in server.outbound:
             text = msg["item_list"][0]["text_item"]["text"]

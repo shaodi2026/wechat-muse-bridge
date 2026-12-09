@@ -1,12 +1,19 @@
-"""Security layer: owner binding, whitelist, pending list, audit log.
+"""Security layer: owner binding, access tiers, pending list, audit log.
 
-Rules enforced here:
-- Default deny. Only senders on the allow list get replies.
+Rules enforced here (reply policy v1.1.0):
+- Tiered access. The Owner gets every feature. Senders on the allow
+  list are trusted. Everyone else is a *public* user and still gets
+  substantive replies (free tier), rate-limited and guarded — silence
+  by whitelist alone is no longer the default.
+- Strict mode (`strict_mode`, default off, owner opt-in): unknown
+  senders fall back to the old pending-only behaviour (recorded,
+  never replied to) until approved.
 - Owner binding: during a time-boxed bind window, the first sender to
   message the bot becomes the Owner and is added to the allow list.
 - Unknown senders are recorded on a pending list (id + count + first/last
-  seen) and never replied to. Approval happens out-of-band (from the main
-  chat / CLI), never because a WeChat message asked nicely.
+  seen) so the owner can review, approve, or block them. Approval
+  happens out-of-band (from the main chat / CLI), never because a
+  WeChat message asked nicely.
 - The bot token lives in `session.json` with 0600 permissions and is never
   written to the audit log. Audit lines record direction, sender, length and
   a short hash of the text — enough to trace delivery, not enough to leak
@@ -88,6 +95,9 @@ class AccessControl:
         self.owner: str = ""
         self.allow_from: list[str] = []
         self.pending: dict[str, dict] = {}
+        self.strict_mode: bool = False
+        self.welcomed: list[str] = []
+        self.greeted: list[str] = []
         self._bind_deadline: float = 0.0
         self._load()
 
@@ -101,12 +111,18 @@ class AccessControl:
         self.owner = str(d.get("owner", ""))
         self.allow_from = [str(x) for x in d.get("allow_from", [])]
         self.pending = dict(d.get("pending", {}))
+        self.strict_mode = bool(d.get("strict_mode", False))
+        self.welcomed = [str(x) for x in d.get("welcomed", [])]
+        self.greeted = [str(x) for x in d.get("greeted", [])]
 
     def _save(self) -> None:
         _atomic_write_json(self.path, {
             "owner": self.owner,
             "allow_from": self.allow_from,
             "pending": self.pending,
+            "strict_mode": self.strict_mode,
+            "welcomed": self.welcomed,
+            "greeted": self.greeted,
         })
 
     # -- owner binding ---------------------------------------------------
@@ -163,14 +179,56 @@ class AccessControl:
         self._save()
         return True
 
+    # -- reply-policy tiers ------------------------------------------------
+
+    def is_owner(self, sender: str) -> bool:
+        return bool(sender) and sender == self.owner
+
+    def role_of(self, sender: str) -> str:
+        """Side-effect-free role: owner | allowed | public | denied."""
+        if self.is_owner(sender):
+            return "owner"
+        if self.is_allowed(sender):
+            return "allowed"
+        return "denied" if self.strict_mode else "public"
+
+    def set_strict_mode(self, on: bool) -> None:
+        """Strict mode restores pending-only handling for strangers."""
+        self.strict_mode = bool(on)
+        self._save()
+
+    def mark_greeted(self, sender: str) -> bool:
+        """Record bind greeting sent; True only the first time."""
+        if sender in self.greeted:
+            return False
+        self.greeted.append(sender)
+        self._save()
+        return True
+
+    def has_greeted(self, sender: str) -> bool:
+        return sender in self.greeted
+
+    def mark_welcomed(self, sender: str) -> bool:
+        """Record first contact; True only the first time (send welcome)."""
+        if sender in self.welcomed:
+            return False
+        self.welcomed.append(sender)
+        self._save()
+        return True
+
     def decide(self, sender: str) -> str:
-        """Return 'allow', 'bind' (became owner just now), or 'deny'."""
+        """Return 'allow', 'bind', 'public', or 'deny' (strict mode only).
+
+        Default (strict mode off): unknown senders are public users and
+        get substantive free-tier replies. Strict mode on: the old
+        pending-only behaviour — recorded, never replied to.
+        """
         if self.is_allowed(sender):
             return "allow"
         if self.try_bind_owner(sender):
             return "bind"
         self.note_unknown(sender)
-        return "deny"
+        return "deny" if self.strict_mode else "public"
 
 
 class AuditLog:

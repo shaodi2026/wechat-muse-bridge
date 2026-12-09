@@ -31,7 +31,7 @@ class TestRouter(unittest.TestCase):
 
     def dispatch(self, text):
         ctx = Context(sender="u1", turn=turn(text), data_dir=self.tmp.name,
-                      licenses=self.licenses)
+                      licenses=self.licenses, is_owner=True)
         return self.router.dispatch(ctx)
 
     def test_calc_route(self):
@@ -120,7 +120,10 @@ class TestRouter(unittest.TestCase):
 
     def test_fallback_chat(self):
         out = self.dispatch("随便聊聊").text
-        self.assertIn("收到", out)
+        # Reply policy: substantive reply, never a bare "收到".
+        self.assertIn("随便聊聊", out)
+        self.assertNotEqual(out.strip(), "收到")
+        self.assertIn("天气", out)
 
     def test_pro_locked_message(self):
         import time as _t

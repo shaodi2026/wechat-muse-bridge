@@ -156,8 +156,15 @@ class SocialManager:
         return hour >= start or hour < end
 
     def should_drop(self, sender: str, text: str) -> tuple[bool, str]:
+        """Silent cases (owner-configured only): block, mute, keywords.
+
+        Reply policy v1.1.0: these are the only silent drops besides
+        strict mode and rate-limit overflow after a polite notice.
+        """
         if sender in self.blocked:
             return True, "blocked sender"
+        if sender in self.muted:
+            return True, "muted sender"
         for kw in self.keywords:
             if kw and kw in text:
                 return True, f"keyword: {kw}"

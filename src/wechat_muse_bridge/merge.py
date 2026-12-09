@@ -22,6 +22,12 @@ class MergedTurn:
     sender: str
     messages: list[QueuedMessage]
     context_token: str = ""
+    # Reply-policy flags, set by the daemon before handling.
+    is_owner: bool = False
+    is_public: bool = False
+    first_contact: bool = False
+    group_id: str = ""
+    group_context: list = field(default_factory=list)
 
     @property
     def text(self) -> str:

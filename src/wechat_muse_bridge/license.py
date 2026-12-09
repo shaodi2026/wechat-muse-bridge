@@ -48,9 +48,9 @@ MONTHLY_REMINDER_DAYS_BEFORE = (3, 1)
 UPGRADE_PROMPT_COOLDOWN_SECONDS = 86400
 
 TIER_BENEFITS = {
-    "personal": "单机器人、个人使用、Pro 全功能（办公自动化、创作生成、私密防护、主动简报）",
+    "personal": "单机器人、个人使用、Pro 全功能（办公自动化、创作生成、私密防护、主动简报、录音分析、转发参谋）",
     "business": "商用授权、多发信人白名单扩容、客服话术模板包、优先更新",
-    "enterprise": "多机器人实例、加密保险箱、账户管家、赚钱情报、建站推广工单、专属部署支持",
+    "enterprise": "多机器人实例、加密保险箱、账户管家、赚钱情报、建站推广工单、实时通话陪跑分析、专属部署支持",
 }
 TIER_PRICE_TEXT = {
     "personal": "个人版 ¥10/月 或 ¥99 买断",
@@ -74,14 +74,19 @@ TIER_FEATURES = {
         "health_alerts", "briefing_templates", "clean_csv", "invoice",
         "meeting", "payroll", "tidy", "summary", "draw", "edit_image",
         "gif", "copy", "love", "briefing", "watermark", "privacy_mask",
-        "anti_peek", "recall_alerts"}),
+        "anti_peek", "recall_alerts",
+        # v1.1.0: recording analysis + forward advisor (personal Pro)
+        "call_recording", "call_notes", "call_keywords",
+        "advisor", "advisor_relay", "group_advice", "persona_chat"}),
     "business": frozenset({
         "multi_sender_expanded", "cs_templates", "commercial_use",
         "priority_updates"}),
     "enterprise": frozenset({
         "multi_instance", "enterprise_templates", "priority_support",
         "deployment_assist", "vault", "account_board", "money_intel",
-        "subscriptions", "site_service"}),
+        "subscriptions", "site_service",
+        # v1.1.0: live call co-pilot analysis (enterprise)
+        "call_live"}),
 }
 TIER_ORDER = {"personal": 0, "business": 1, "enterprise": 2}
 

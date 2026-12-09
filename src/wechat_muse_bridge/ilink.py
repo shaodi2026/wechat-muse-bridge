@@ -65,7 +65,7 @@ class IlinkConfig:
     send_message_path: str = "/ilink/bot/sendmessage"
     get_upload_url_path: str = "/ilink/bot/getuploadurl"
     request_timeout: float = LONG_POLL_HOLD_SECONDS + 10
-    channel_version: str = "wechat-muse-bridge/1.0.0"
+    channel_version: str = "1.0.2"
 
 
 @dataclass
@@ -92,6 +92,8 @@ class IlinkClient:
         self._context_tokens: dict[str, str] = {}
         self._sent_ids: dict[str, float] = {}   # client_msg_id -> sent_at (echo check)
         self.login_at: float = 0.0
+        import base64 as _b64, random as _rnd
+        self._uin = _b64.b64encode(str(_rnd.randint(0, 4294967295)).encode()).decode()
         self.last_poll_ok_at: float = 0.0
         self.last_error: str = ""
         self.poll_failures: int = 0
@@ -101,10 +103,14 @@ class IlinkClient:
     def _request(self, path: str, payload: dict, timeout: float | None = None,
                  auth: bool = True) -> dict:
         url = self.config.base_url.rstrip("/") + path
+        payload = dict(payload)
+        payload.setdefault("base_info", {"channel_version": self.config.channel_version})
         body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=body, method="POST")
         req.add_header("Content-Type", "application/json")
-        req.add_header("X-Channel-Version", self.config.channel_version)
+        req.add_header("X-WECHAT-UIN", self._uin)
+        req.add_header("iLink-App-Id", "bot")
+        req.add_header("iLink-App-ClientVersion", "131584")
         if auth and self.bot_token:
             req.add_header("Authorization", f"Bearer {self.bot_token}")
         try:
@@ -138,7 +144,9 @@ class IlinkClient:
         url = (self.config.base_url.rstrip("/") + path + "?"
                + urllib.parse.urlencode(params))
         req = urllib.request.Request(url, method="GET")
-        req.add_header("X-Channel-Version", self.config.channel_version)
+        req.add_header("X-WECHAT-UIN", self._uin)
+        req.add_header("iLink-App-Id", "bot")
+        req.add_header("iLink-App-ClientVersion", "131584")
         try:
             with self._opener.open(req, timeout=timeout or self.config.request_timeout) as resp:
                 raw = resp.read()
@@ -162,29 +170,64 @@ class IlinkClient:
     def download_media(self, descriptor: dict) -> bytes:
         """Fetch inbound media bytes from its CDN descriptor.
 
-        Descriptor fields follow the gateway media item shape (url /
-        download_url plus optional aeskey for AES-128-ECB payloads).
+        Official gateway shape: image_item carries aeskey (hex) plus
+        media.encrypt_query_param; CDN download is AES-128-ECB bytes.
+        The CDN sometimes truncates mid-stream, so downloads resume
+        with Range requests until the expected size is reached.
         """
         if not isinstance(descriptor, dict):
             raise IlinkError("media descriptor is not an object")
+        media_obj = descriptor.get("media") if isinstance(descriptor.get("media"), dict) else {}
         url = str(descriptor.get("url") or descriptor.get("download_url")
                   or descriptor.get("cdn_url") or "")
+        enc_param = str(descriptor.get("encrypt_query_param")
+                        or media_obj.get("encrypt_query_param") or "")
+        if not url and enc_param:
+            import urllib.parse as _up
+            url = ("https://novac2c.cdn.weixin.qq.com/c2c/download"
+                   f"?encrypted_query_param={_up.quote(enc_param, safe='')}")
         if not url:
             raise IlinkError("media descriptor has no download URL", descriptor)
-        req = urllib.request.Request(url, method="GET")
-        try:
-            with self._opener.open(req, timeout=self.config.request_timeout) as resp:
-                data = resp.read()
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
-            raise IlinkError(f"media download failed: {e}")
-        aeskey = descriptor.get("aeskey") or descriptor.get("aes_key") or ""
-        if aeskey:
+        import http.client as _hc
+        raw_size = int(descriptor.get("mid_size") or descriptor.get("hd_size") or 0)
+        total = raw_size + ((-raw_size) % 16) if raw_size else 0
+        buf = b""
+        last_err: Exception | None = None
+        for _attempt in range(12):
+            req = urllib.request.Request(url, method="GET")
+            if buf:
+                req.add_header("Range", f"bytes={len(buf)}-")
             try:
-                key = base64.b64decode(str(aeskey))
-            except Exception:
-                key = str(aeskey).encode()
-            if len(key) in (16, 24, 32):
-                data = aes.pkcs7_unpad(aes.decrypt_ecb(key, data))
+                with self._opener.open(req, timeout=self.config.request_timeout) as resp:
+                    buf += resp.read()
+            except _hc.IncompleteRead as e:
+                buf += e.partial or b""
+            except (urllib.error.URLError, TimeoutError, OSError) as e:
+                last_err = e
+            if total and len(buf) >= total:
+                break
+            if not total and buf:
+                break
+        data = buf[:total] if total else buf
+        if not data:
+            raise IlinkError(f"media download failed: {last_err}")
+        aeskey = str(descriptor.get("aeskey") or descriptor.get("aes_key")
+                     or media_obj.get("aes_key") or media_obj.get("aeskey") or "")
+        if aeskey:
+            if len(aeskey) == 32 and all(c in "0123456789abcdefABCDEF" for c in aeskey):
+                key = bytes.fromhex(aeskey)
+            else:
+                try:
+                    key = base64.b64decode(aeskey)
+                except Exception:
+                    key = aeskey.encode()
+            if len(key) == 16 and len(data) % 16 == 0:
+                plain = aes.decrypt_ecb(key, data)
+                try:
+                    data = aes.pkcs7_unpad(plain)
+                except Exception:
+                    eoi = plain.rfind(b"\xff\xd9")
+                    data = plain[:eoi + 2] if eoi > 0 else plain
         return data
 
     # -- QR login ------------------------------------------------------------
@@ -249,7 +292,7 @@ class IlinkClient:
     # -- receive -------------------------------------------------------------
 
     def get_updates(self, timeout: float | None = None) -> list[QueuedMessage]:
-        payload = {"get_updates_buf": self.cursor, "timeout": LONG_POLL_HOLD_SECONDS}
+        payload = {"get_updates_buf": self.cursor}
         try:
             data = self._request(self.config.get_updates_path, payload,
                                  timeout=timeout or self.config.request_timeout)
@@ -281,7 +324,9 @@ class IlinkClient:
         for part in item.get("item_list") or []:
             if not isinstance(part, dict):
                 continue
-            ptype = str(part.get("type") or "")
+            ptype_raw = part.get("type")
+            ptype = {1: "text", 2: "image", 3: "voice", 4: "file", 5: "video"}.get(
+                ptype_raw, str(ptype_raw or ""))
             if ptype == "text":
                 text += str((part.get("text_item") or {}).get("text") or part.get("text") or "")
             elif ptype in ("image", "video", "file", "voice"):
@@ -295,6 +340,9 @@ class IlinkClient:
         raw = dict(item)
         if media:
             raw["media"] = media
+        group_id = str(item.get("group_id") or item.get("chatroom_id") or "")
+        if group_id:
+            raw["group_id"] = group_id
         return QueuedMessage(msg_id=msg_id, sender=sender, text=text,
                              context_token=ctx, raw=raw)
 
@@ -310,15 +358,16 @@ class IlinkClient:
     def send_text(self, to_user: str, text: str, context_token: str = "") -> SendResult:
         if not self.bot_token:
             raise IlinkError("not logged in: bot_token missing")
-        client_msg_id = uuid.uuid4().hex
+        client_msg_id = f"openclaw-weixin:{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}"
         payload = {
             "msg": {
+                "from_user_id": "",
                 "to_user_id": to_user,
-                "client_msg_id": client_msg_id,
-                "message_type": 1,
+                "client_id": client_msg_id,
+                "message_type": 2,
                 "message_state": 2,
                 "context_token": context_token or self.context_token_for(to_user),
-                "item_list": [{"type": "text", "text_item": {"text": text}}],
+                "item_list": [{"type": 1, "text_item": {"text": text}}],
             }
         }
         data = self._request(self.config.send_message_path, payload)
@@ -338,7 +387,7 @@ class IlinkClient:
         while time.time() < deadline:
             for msg in self.get_updates(timeout=5):
                 raw = msg.raw or {}
-                if str(raw.get("client_msg_id") or "") == client_msg_id:
+                if str(raw.get("client_id") or "") == client_msg_id:
                     return True
             sleep(0.2)
         return False
@@ -353,63 +402,96 @@ class IlinkClient:
     # -- media -------------------------------------------------------------------
 
     def upload_media(self, data: bytes, media_type: str = "image",
-                     filename: str = "media.bin") -> dict:
-        """getuploadurl -> AES-128-ECB encrypt -> CDN PUT -> media descriptor."""
+                     filename: str = "media.bin", to_user: str = "") -> dict:
+        """getuploadurl -> AES-128-ECB encrypt -> CDN upload -> descriptor.
+
+        Follows the official iLink spec: media_type 1=IMG 2=VID 3=FILE
+        4=VOICE; grant carries upload_param; CDN POST returns the
+        x-encrypted-param header used as the download param. A legacy
+        upload_url grant (local mock) is still honoured.
+        """
         if not self.bot_token:
             raise IlinkError("not logged in: bot_token missing")
+        media_type_id = {"image": 1, "video": 2, "file": 3, "voice": 4}.get(media_type, 3)
         aes_key = hashlib.sha256(uuid.uuid4().bytes + data[:64]).digest()[:16]
         file_md5 = hashlib.md5(data).hexdigest()
         encrypted = aes.encrypt_ecb(aes_key, data)
+        filekey = uuid.uuid4().hex
         req_payload = {
-            "filekey": uuid.uuid4().hex,
-            "media_type": media_type,
-            "filename": filename,
+            "filekey": filekey,
+            "media_type": media_type_id,
+            "to_user_id": to_user,
             "rawsize": len(data),
             "rawfilemd5": file_md5,
             "filesize": len(encrypted),
-            "aeskey": base64.b64encode(aes_key).decode(),
+            "aeskey": aes_key.hex(),
+            "no_need_thumb": True,
         }
         grant = self._request(self.config.get_upload_url_path, req_payload)
-        upload_url = grant.get("upload_url") or grant.get("url") or ""
-        if not upload_url:
-            raise IlinkError("getuploadurl response missing upload_url", grant)
-        put = urllib.request.Request(str(upload_url), data=encrypted, method="PUT")
-        put.add_header("Content-Type", "application/octet-stream")
-        try:
-            with self._opener.open(put, timeout=60) as resp:
-                resp.read()
-        except (urllib.error.URLError, OSError) as e:
-            raise IlinkError(f"CDN upload failed: {e}")
+        upload_param = str(grant.get("upload_param") or "")
+        upload_url = str(grant.get("upload_url") or grant.get("url") or "")
+        download_param = ""
+        if upload_param:
+            import urllib.parse as _up
+            cdn_url = ("https://novac2c.cdn.weixin.qq.com/c2c/upload"
+                       f"?encrypted_query_param={_up.quote(upload_param, safe='')}"
+                       f"&filekey={filekey}")
+            post = urllib.request.Request(cdn_url, data=encrypted, method="POST")
+            post.add_header("Content-Type", "application/octet-stream")
+            try:
+                with self._opener.open(post, timeout=60) as resp:
+                    resp.read()
+                    download_param = resp.headers.get("x-encrypted-param", "")
+            except (urllib.error.URLError, OSError) as e:
+                raise IlinkError(f"CDN upload failed: {e}")
+        elif upload_url:
+            put = urllib.request.Request(upload_url, data=encrypted, method="PUT")
+            put.add_header("Content-Type", "application/octet-stream")
+            try:
+                with self._opener.open(put, timeout=60) as resp:
+                    resp.read()
+            except (urllib.error.URLError, OSError) as e:
+                raise IlinkError(f"CDN upload failed: {e}")
+        else:
+            raise IlinkError("getuploadurl response missing upload_param", grant)
         return {
-            "filekey": req_payload["filekey"],
+            "filekey": filekey,
             "media_type": media_type,
-            "aeskey": req_payload["aeskey"],
+            "aeskey": base64.b64encode(aes_key.hex().encode()).decode(),
             "rawsize": len(data),
             "filesize": len(encrypted),
+            "encrypt_query_param": download_param,
             "download_url": str(grant.get("download_url") or ""),
         }
 
     def send_media(self, to_user: str, data: bytes, media_type: str = "image",
                    filename: str = "media.bin", context_token: str = "") -> SendResult:
-        media = self.upload_media(data, media_type=media_type, filename=filename)
+        media = self.upload_media(data, media_type=media_type, filename=filename,
+                                  to_user=to_user)
         item_type = {"image": "image", "video": "video", "file": "file"}.get(media_type, "file")
+        item_type_id = {"image": 2, "video": 5, "file": 4}.get(media_type, 4)
+        media_obj = {
+            "encrypt_query_param": media["encrypt_query_param"],
+            "aes_key": media["aeskey"],
+            "encrypt_type": 1,
+        }
+        item_body: dict = {"media": media_obj}
+        if media_type == "image":
+            item_body["mid_size"] = media["filesize"]
+        elif media_type == "file":
+            item_body["file_name"] = filename
+            item_body["len"] = str(media["rawsize"])
         payload = {
             "msg": {
+                "from_user_id": "",
                 "to_user_id": to_user,
-                "client_msg_id": uuid.uuid4().hex,
-                "message_type": 1,
+                "client_id": f"openclaw-weixin:{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}",
+                "message_type": 2,
                 "message_state": 2,
                 "context_token": context_token or self.context_token_for(to_user),
                 "item_list": [{
-                    "type": item_type,
-                    f"{item_type}_item": {
-                        "media": {
-                            "filekey": media["filekey"],
-                            "aeskey": media["aeskey"],
-                            "rawsize": media["rawsize"],
-                            "filesize": media["filesize"],
-                        }
-                    },
+                    "type": item_type_id,
+                    f"{item_type}_item": item_body,
                 }],
             }
         }

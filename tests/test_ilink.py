@@ -104,7 +104,10 @@ class TestIlinkMock(unittest.TestCase):
         self.login()
         r = self.client.send_text("u1", "echo me")
         sent = self.server.outbound[0]
-        ok = self.client.verify_echo(sent["client_msg_id"], timeout=3)
+        self.assertEqual(sent["message_type"], 2)  # BOT per official iLink spec
+        self.assertEqual(sent["from_user_id"], "")
+        self.assertTrue(sent["client_id"].startswith("openclaw-weixin:"))
+        ok = self.client.verify_echo(sent["client_id"], timeout=3)
         self.assertTrue(ok)
 
     def test_upload_media_encrypts(self):
@@ -121,7 +124,7 @@ class TestIlinkMock(unittest.TestCase):
         r = self.client.send_media("u1", b"imgbytes", filename="a.png")
         self.assertTrue(r.message_id)
         item = self.server.outbound[0]["item_list"][0]
-        self.assertEqual(item["type"], "image")
+        self.assertEqual(item["type"], 2)  # IMAGE per official iLink spec
 
     def test_bad_token_auth_expired(self):
         c = IlinkClient(IlinkConfig(base_url=self.base), bot_token="wrong")

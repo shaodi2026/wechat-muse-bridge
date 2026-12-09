@@ -6,9 +6,10 @@ import os
 import re
 
 from ..license import LicenseManager
-from ..provider import Provider, default_provider
+from ..provider import Provider, ProviderError, default_provider
 from ..router import Context, Plugin, Reply, Router
-from . import creative, daily, gif, intel, office, site_service, vault
+from . import (advisor, call_analysis, creative, daily, gif, intel, office,
+               site_service, vault)
 from .privacy import PrivacyMode, RecallTracker
 from .chat import ChatMemory, chat_reply
 from .social import SocialManager
@@ -30,13 +31,23 @@ def build_router(data_dir: str, provider: Provider | None = None,
     def ctx_provider(ctx: Context):
         return ctx.provider or provider
 
-    # --- free: social management
-    router.register(Plugin("block", ("屏蔽", "block"),
+    # --- free: social management (owner-only controls)
+    router.register(Plugin("block", ("屏蔽", "拉黑", "block"),
                            lambda c, a: _block_cmd(social, a), pro=False,
-                           help_text="屏蔽 <发信人> / 屏蔽 关键词 <词>"))
+                           help_text="屏蔽 <发信人> / 屏蔽 关键词 <词>（主人）",
+                           owner_only=True))
+    router.register(Plugin("mute", ("静音", "mute"),
+                           lambda c, a: _mute_cmd(social, a), pro=False,
+                           help_text="静音 <发信人> / 静音 解除 <发信人>（主人）",
+                           owner_only=True))
     router.register(Plugin("quiet", ("免打扰", "quiet"),
                            lambda c, a: _quiet_cmd(social, a), pro=False,
-                           help_text="免打扰 23-8 / 免打扰 关"))
+                           help_text="免打扰 23-8 / 免打扰 关（主人）",
+                           owner_only=True))
+    router.register(Plugin("strict_mode", ("严格模式", "strict"),
+                           lambda c, a: _strict_cmd(c, a), pro=False,
+                           help_text="严格模式 开/关（主人，默认关）",
+                           owner_only=True))
     router.register(Plugin("qrcard", ("名片", "二维码"),
                            lambda c, a: social.qr_card_text(), pro=False,
                            help_text="机器人二维码名片说明"))
@@ -246,9 +257,285 @@ def build_router(data_dir: str, provider: Provider | None = None,
                            _site_plugin, pro=True,
                            help_text="建站/推广/工单/周报（企业版）"))
 
-    router.set_fallback(lambda c, a: chat_reply(memory, c.sender, a, ctx_provider(c)))
+    # --- v1.1.0: call analysis (live = enterprise, recording = personal Pro)
+    call_state = {"session": None}
+
+    def _transcriber(ctx):
+        return call_analysis.default_transcriber(ctx_provider(ctx))
+
+    def _call_store(ctx):
+        return call_analysis.CallStore(ctx.data_dir)
+
+    def _call_live(ctx, arg):
+        session = call_state["session"]
+        if session is None:
+            session = call_analysis.CaptureSession(
+                transcriber=_transcriber(ctx))
+            call_state["session"] = session
+            router.call_session = session
+        action = arg.strip()
+        if action in ("开始", "start", ""):
+            return Reply(session.request_start())
+        if action in ("确认", "同意", "confirm"):
+            if session.confirm_consent():
+                return Reply("已开始陪跑采集。通话中我会实时推送字幕摘要与金额/日期/承诺提醒；"
+                             "说「通话陪跑 停止」结束并生成纪要。")
+            return Reply("现在不在等待确认状态。先发「通话陪跑 开始」。")
+        if action in ("取消", "cancel"):
+            session.cancel()
+            return Reply("已取消，未采集任何音频。")
+        if action in ("暂停", "pause"):
+            return Reply("已暂停采集。" if session.pause() else "当前不在采集状态。")
+        if action in ("继续", "resume"):
+            return Reply("已继续采集。" if session.resume() else "当前不在暂停状态。")
+        if action in ("状态", "status"):
+            return Reply(session.status_text() + "\n" +
+                         session.analyzer.rolling_summary())
+        if action in ("停止", "结束", "stop"):
+            try:
+                notes = session.stop()
+            except call_analysis.CallError as e:
+                return Reply(str(e))
+            _call_store(ctx).save(notes)
+            call_state["session"] = None
+            router.call_session = None
+            return Reply(call_analysis.notes_reply(notes))
+        return Reply("用法：通话陪跑 开始 / 确认 / 暂停 / 继续 / 状态 / 停止")
+
+    def _call_recording(ctx, arg):
+        audio = ctx.extra.get("media_bytes") or b""
+        if not audio:
+            return Reply("把通话录音文件发给我，再发「录音分析」，我就转写并生成纪要。"
+                         "只分析你本人参与的通话，请先征得对方同意。")
+        try:
+            notes = call_analysis.analyze_recording(
+                audio, filename=ctx.extra.get("filename", ""),
+                transcriber=_transcriber(ctx))
+        except call_analysis.CallError as e:
+            return Reply(str(e))
+        _call_store(ctx).save(notes)
+        return Reply(call_analysis.notes_reply(notes))
+
+    def _call_notes(ctx, arg):
+        store = _call_store(ctx)
+        parts = arg.split()
+        if not parts or parts[0] == "列表":
+            items = store.list_notes()
+            if not items:
+                return Reply("暂无通话纪要。发录音文件加「录音分析」生成第一条。")
+            return Reply("通话纪要：\n" + "\n".join(
+                f"- {i['note_id']}（{i['duration']:.0f}秒，行动项 {i['actions']}）"
+                for i in items))
+        if parts[0] == "查看" and len(parts) > 1:
+            notes = store.get(parts[1])
+            return Reply(notes.render(with_transcript=True) if notes
+                         else f"没有这条纪要：{parts[1]}")
+        if parts[0] == "删除" and len(parts) > 1:
+            return Reply("已删除这条纪要（加密存储已更新）。"
+                         if store.delete(parts[1]) else f"没有这条纪要：{parts[1]}")
+        if parts[0] == "导出" and len(parts) > 1:
+            try:
+                return Reply(text=f"纪要 {parts[1]} 已导出（JSON）。",
+                             media=store.export(parts[1]).encode(),
+                             media_type="file", filename=f"{parts[1]}.json")
+            except call_analysis.CallError as e:
+                return Reply(str(e))
+        if parts[0] == "清空":
+            store.wipe()
+            return Reply("全部通话纪要已删除。")
+        return Reply("用法：通话纪要 列表 / 查看 <编号> / 删除 <编号> / 导出 <编号> / 清空")
+
+    def _call_keywords(ctx, arg):
+        analyzer = call_analysis.IncrementalAnalyzer()
+        parts = arg.split()
+        store_path = os.path.join(ctx.data_dir, "call-keywords.json")
+        keywords = list(call_analysis.DEFAULT_KEYWORDS)
+        if os.path.exists(store_path):
+            try:
+                import json as _json
+                keywords = _json.loads(open(store_path, encoding="utf-8").read())
+            except Exception:
+                pass
+        if parts and parts[0] == "添加" and len(parts) > 1:
+            if parts[1] not in keywords:
+                keywords.append(parts[1])
+        elif parts and parts[0] == "删除" and len(parts) > 1:
+            keywords = [k for k in keywords if k != parts[1]]
+        elif parts and parts[0] not in ("列表",):
+            return Reply("用法：通话关键词 列表 / 添加 <词> / 删除 <词>")
+        import json as _json
+        with open(store_path, "w", encoding="utf-8") as fh:
+            fh.write(_json.dumps(keywords, ensure_ascii=False))
+        session = call_state.get("session")
+        if session is not None:
+            session.analyzer.set_keywords(keywords)
+        return Reply("通话提醒关键词：" + "、".join(keywords))
+
+    router.register(Plugin("call_live", ("通话陪跑", "陪跑"),
+                           _call_live, pro=True,
+                           help_text="通话陪跑 开始/确认/停止（企业版）",
+                           owner_only=True))
+    router.register(Plugin("call_recording", ("录音分析", "录音"),
+                           _call_recording, pro=True,
+                           help_text="发录音文件后发「录音分析」",
+                           owner_only=True))
+    router.register(Plugin("call_notes", ("通话纪要",),
+                           _call_notes, pro=True,
+                           help_text="通话纪要 列表/查看/删除/导出",
+                           owner_only=True))
+    router.register(Plugin("call_keywords", ("通话关键词",),
+                           _call_keywords, pro=True,
+                           help_text="通话关键词 列表/添加/删除",
+                           owner_only=True))
+
+    # --- v1.1.0: forward advisor + group companion + persona direct chat
+    def _advisor_store(ctx):
+        return advisor.AdvisorStore(ctx.data_dir)
+
+    def _parse_contact(arg: str) -> tuple[str, str]:
+        text = arg.strip()
+        if text.startswith("@"):
+            parts = text[1:].split(None, 1)
+            if len(parts) == 2:
+                return parts[0], parts[1]
+        return "对方", text
+
+    def _advisor_plugin(ctx, arg):
+        store = _advisor_store(ctx)
+        contact, text = _parse_contact(arg)
+        if not text:
+            image = ctx.extra.get("media_bytes") or ctx.extra.get("image") or b""
+            if image:
+                provider = ctx_provider(ctx)
+                if provider is None or not provider.available():
+                    return Reply(advisor.OCR_UNAVAILABLE)
+                try:
+                    text = provider.ocr(image)
+                except ProviderError:
+                    return Reply(advisor.OCR_UNAVAILABLE)
+                if not text.strip():
+                    return Reply("截图里没识别到文字，把对方的话复制成文字发我试试。")
+            else:
+                return Reply("把对方的消息转发给我（或发截图），我分析语气和意图，"
+                             "给你 3 条可选回复。格式：参谋 @联系人 <对方的话>")
+        style = None
+        for s in advisor.STYLES:
+            if text.startswith(s):
+                style = s
+                text = text[len(s):].strip(" ：:")
+                break
+        store.add_turn(contact, "theirs", text)
+        history = store.history(contact)
+        analysis = advisor.analyze_message(text, context=history)
+        suggestions = advisor.suggest_replies(
+            analysis, text, style=style, provider=ctx_provider(ctx),
+            context=history)
+        store.set_suggestions(contact, suggestions)
+        prefs = store.preferences(contact)
+        reply = advisor.format_advice(analysis, suggestions, contact)
+        if prefs:
+            reply += "\n对方偏好记忆：" + "；".join(
+                f"{k}：{v}" for k, v in prefs.items())
+        return Reply(reply)
+
+    def _relay_plugin(ctx, arg):
+        store = _advisor_store(ctx)
+        parts = arg.split()
+        if not parts or not parts[0].isdigit():
+            return Reply("用法：帮我发 <序号> [联系人]（先用「参谋」拿到可选回复）")
+        idx = int(parts[0])
+        contact = parts[1] if len(parts) > 1 else "对方"
+        suggestions = store.last_suggestions(contact)
+        if not (1 <= idx <= len(suggestions)):
+            return Reply(f"没有第 {idx} 条可选回复，先发「参谋 <对方的话>」生成。")
+        chosen = suggestions[idx - 1]["text"]
+        marked = advisor.relay_text(chosen)
+        store.add_turn(contact, "ours", chosen)
+        target = store.sender_id_for(contact)
+        if target:
+            return Reply(text=f"已以助手身份代发给{contact}（带助手标识，不冒充你）。",
+                         relay_to=target, relay_text=marked)
+        return Reply(text="代发内容已备好（带助手标识）。对方还没和机器人直聊过，"
+                          "你复制下面这条发过去即可：\n" + marked)
+
+    def _advisor_admin(ctx, arg):
+        store = _advisor_store(ctx)
+        parts = arg.split()
+        if parts and parts[0] == "删除" and len(parts) > 1:
+            return Reply(f"已删除与{parts[1]}的参谋上下文与偏好记忆。"
+                         if store.delete_thread(parts[1])
+                         else f"没有{parts[1]}的记录。")
+        if parts and parts[0] == "清空":
+            store.wipe()
+            return Reply("参谋上下文与偏好记忆已全部删除。")
+        if parts and parts[0] == "绑定" and len(parts) > 2:
+            store.bind_sender(parts[1], parts[2])
+            return Reply(f"已把{parts[1]}与直聊账号绑定，代发可直接送达。")
+        contacts = store.contacts()
+        return Reply("参谋记忆联系人：" + ("、".join(contacts) if contacts else "（空）")
+                     + "。用法：参谋记忆 删除 <联系人> / 清空 / 绑定 <联系人> <账号ID>")
+
+    def _persona_plugin(ctx, arg):
+        store = _advisor_store(ctx)
+        parts = arg.split()
+        if len(parts) >= 2 and parts[0] in ("开", "关"):
+            store.set_persona(parts[1], parts[0] == "开")
+            if parts[0] == "开":
+                return Reply(f"已为{parts[1]}开启情话陪聊：对方和机器人直聊时我会温柔陪聊，"
+                             "首条消息会表明助手身份，绝不冒充你。")
+            return Reply(f"已关闭{parts[1]}的情话陪聊。")
+        return Reply("用法：情话陪聊 开 <联系人> / 情话陪聊 关 <联系人>")
+
+    def _group_plugin(ctx, arg):
+        context = ctx.extra.get("group_context") or []
+        if arg.strip():
+            context = list(context) + [arg.strip()]
+        if not context:
+            return Reply("把群里最近几句发我，或在群里 @我，我给你接话建议。")
+        suggestions = advisor.group_suggestions(context,
+                                                provider=ctx_provider(ctx))
+        lines = ["接话建议（你挑一条发，我不主动插话）："]
+        for i, s in enumerate(suggestions, 1):
+            lines.append(f"{i}. {s.text}\n   为什么：{s.rationale}")
+        return Reply("\n".join(lines))
+
+    router.register(Plugin("advisor", ("参谋", "转发参谋", "转发"),
+                           _advisor_plugin, pro=True,
+                           help_text="参谋 @联系人 <对方的话>（截图亦可）",
+                           owner_only=True))
+    router.register(Plugin("advisor_relay", ("帮我发", "代发"),
+                           _relay_plugin, pro=True,
+                           help_text="帮我发 <序号> [联系人]（助手标识代发）",
+                           owner_only=True))
+    router.register(Plugin("advisor_admin", ("参谋记忆",),
+                           _advisor_admin, pro=True,
+                           help_text="参谋记忆 删除/清空/绑定（主人）",
+                           owner_only=True))
+    router.register(Plugin("persona_chat", ("情话陪聊",),
+                           _persona_plugin, pro=True,
+                           help_text="情话陪聊 开/关 <联系人>（主人）",
+                           owner_only=True))
+    router.register(Plugin("group_advice", ("接话",),
+                           _group_plugin, pro=True,
+                           help_text="接话（群聊上下文接话建议）"))
+
+    def _fallback(ctx, text):
+        store = _advisor_store(ctx)
+        contact = store.persona_for_sender(ctx.sender)
+        if contact:
+            reply = chat_reply(memory, ctx.sender, text,
+                               ctx_provider(ctx), persona="sweet")
+            store.add_turn(contact, "theirs", text)
+            store.add_turn(contact, "ours", reply)
+            if store.disclose_identity(contact):
+                reply = advisor.IDENTITY_LINE + "\n" + reply
+            return Reply(reply)
+        return Reply(chat_reply(memory, ctx.sender, text, ctx_provider(ctx)))
+
+    router.set_fallback(_fallback)
     router.social = social  # exposed for daemon friend-request handling
     router.memory = memory
+    router.call_session = None
     return router
 
 
@@ -266,6 +553,31 @@ def _block_cmd(social: SocialManager, arg: str) -> str:
         return f"已解除屏蔽：{parts[1]}"
     social.block(parts[0])
     return f"已屏蔽：{parts[0]}（其消息将被丢弃）"
+
+
+def _mute_cmd(social: SocialManager, arg: str) -> str:
+    parts = arg.split()
+    if not parts:
+        return f"静音名单：{social.rules_summary()['muted']}"
+    if parts[0] == "解除" and len(parts) > 1:
+        social.unmute(parts[1])
+        return f"已解除静音：{parts[1]}"
+    social.mute(parts[0])
+    return f"已静音：{parts[0]}（其消息将不再回复）"
+
+
+def _strict_cmd(ctx: Context, arg: str) -> str:
+    access = ctx.extra.get("access")
+    if access is None:
+        return "严格模式需要在守护进程中切换（当前运行方式未接入访问控制）。"
+    action = arg.strip()
+    if action in ("开", "on"):
+        access.set_strict_mode(True)
+        return "严格模式已开启：陌生人消息只进待批名单、不回复，批准后才放行。"
+    if action in ("关", "off"):
+        access.set_strict_mode(False)
+        return "严格模式已关闭：普通用户默认获得实质回复（免费层），Pro 功能给升级卡。"
+    return f"严格模式当前：{'开' if access.strict_mode else '关'}。用法：严格模式 开/关"
 
 
 def _quiet_cmd(social: SocialManager, arg: str) -> str:
