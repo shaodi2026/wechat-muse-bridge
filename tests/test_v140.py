@@ -10,7 +10,9 @@ class TestFaq(unittest.TestCase):
     def test_accounts(self): self.assertIn("一个微信号", faq_answer("需要两个微信号吗"))
     def test_price(self): self.assertIn("60 天", faq_answer("这个收费吗"))
     def test_none(self): self.assertIsNone(faq_answer("今天天气怎么样"))
-    def test_all_keys(self): self.assertEqual(len(FAQ_ANSWERS), 6)
+    def test_all_keys(self): self.assertEqual(len(FAQ_ANSWERS), 8)
+    def test_capacity(self): self.assertIn("6 个视频", faq_answer("一天总共能生成多少个视频或者多少秒"))
+    def test_capacity2(self): self.assertIn("60 秒", faq_answer("一天可以做多少视频生成"))
 
 class TestMediaSend(unittest.TestCase):
     def test_methods_exist(self):
