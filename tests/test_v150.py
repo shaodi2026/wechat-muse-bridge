@@ -1,5 +1,5 @@
 import io, json, unittest
-from wechat_muse_bridge.llm_fallback import LLMConfig, LLMFallback, ReplyWatchdog, HONEST_FALLBACK
+from wechat_muse_bridge.llm_fallback import LLMConfig, LLMFallback, ReplyWatchdog, HONEST_FALLBACK, ProviderChain, DailyQuota, PROVIDER_PRESETS
 
 class FakeResp:
     def __init__(self, payload): self._b = json.dumps(payload).encode()
@@ -59,3 +59,30 @@ class TestWatchdog(unittest.TestCase):
         self.assertTrue(wd.ensure_reply("", lambda: None))
 
 if __name__ == "__main__": unittest.main()
+
+
+class TestChain(unittest.TestCase):
+    def test_failover_to_second(self):
+        def opener(req, timeout=0):
+            if req.full_url.startswith("https://a/"):
+                raise OSError("down")
+            return ok_opener(req, timeout)
+        chain = ProviderChain([LLMConfig("https://a", "k"), LLMConfig("https://api.example.com/v1", "k", "muse")], opener=opener)
+        self.assertIn("去水印", chain.answer("图好了吗"))
+
+    def test_all_fail_none(self):
+        chain = ProviderChain([LLMConfig("https://a", "k")], opener=boom_opener)
+        self.assertIsNone(chain.answer("hi"))
+
+    def test_presets(self):
+        self.assertIn("groq", PROVIDER_PRESETS)
+        self.assertIn("1000", PROVIDER_PRESETS["groq"]["free_note"])
+
+class TestQuota(unittest.TestCase):
+    def test_quota(self):
+        q = DailyQuota(limit_per_day=3)
+        for _ in range(3):
+            self.assertTrue(q.allow("u1")); q.record("u1")
+        self.assertFalse(q.allow("u1"))
+        self.assertEqual(q.remaining("u1"), 0)
+        self.assertTrue(q.allow("u2"))

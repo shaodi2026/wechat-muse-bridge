@@ -123,3 +123,92 @@ class ReplyWatchdog:
                 max(1, int((time.time() - start) // 60)))
         out = self.llm.answer(text, context)
         return out or HONEST_FALLBACK
+
+# ---- Multi-provider failover + per-customer quota (v1.6.0, for resale) ----
+# Selling model: BYOK (bring your own key). Every buyer creates their own
+# free key (Groq free tier: 1,000 req/day), so quotas never collide. The
+# chain fails over across providers, and a per-customer daily quota keeps
+# one heavy user from starving others on a shared deployment.
+
+PROVIDER_PRESETS = {
+    "groq": {"base_url": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-120b",
+             "free_note": "免费层每天1000次请求、20万token，不用绑卡"},
+    "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+               "model": "gemini-3.5-flash-lite", "free_note": "AI Studio免费层，不用绑卡"},
+    "openrouter": {"base_url": "https://openrouter.ai/api/v1", "model": "google/gemma-4-31b-it:free",
+                   "free_note": "免费模型每天50次，适合兜底"},
+}
+
+
+def providers_from_env() -> list:
+    """Build provider configs from LLM_PROVIDERS (comma list) + per-provider keys.
+
+    Example: LLM_PROVIDERS=groq,gemini  GROQ_API_KEY=...  GEMINI_API_KEY=...
+    Falls back to the single LLM_BASE_URL/LLM_API_KEY/LLM_MODEL config.
+    """
+    names = [n.strip().lower() for n in os.environ.get("LLM_PROVIDERS", "").split(",") if n.strip()]
+    out = []
+    for name in names:
+        preset = PROVIDER_PRESETS.get(name)
+        if not preset:
+            continue
+        key = os.environ.get(f"{name.upper()}_API_KEY", "")
+        if key:
+            out.append(LLMConfig(preset["base_url"], key, preset["model"]))
+    if not out:
+        single = LLMConfig()
+        if single.enabled:
+            out.append(single)
+    return out
+
+
+class ProviderChain:
+    """Tries providers in order; a rate-limited or failing provider falls
+    through to the next. Returns None only when every provider fails."""
+
+    def __init__(self, configs=None, opener=None):
+        self.layers = [LLMFallback(c, opener=opener) for c in (configs or providers_from_env())]
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.layers)
+
+    def answer(self, text: str, context: dict | None = None) -> str | None:
+        for layer in self.layers:
+            out = layer.answer(text, context)
+            if out:
+                return out
+        return None
+
+    def progress_message(self, case_summary: str, elapsed_minutes: int) -> str:
+        text = (f"客户的任务已经处理了{elapsed_minutes}分钟还没交付（{case_summary}）。"
+                "请写一句给客户的进展交代：说明还在处理、简单原因、再需要约多久、好了马上发。")
+        out = self.answer(text)
+        if out:
+            return out
+        return (f"还在处理中，已经{elapsed_minutes}分钟了，我在换一种方式继续，"
+                "大概再需要2分钟，好了马上发你。")
+
+
+class DailyQuota:
+    """Per-customer daily LLM-call quota for shared deployments."""
+
+    def __init__(self, limit_per_day: int = 200, clock=time.time):
+        self.limit = limit_per_day
+        self._clock = clock
+        self._usage = {}
+
+    def _day(self) -> str:
+        return time.strftime("%Y-%m-%d", time.localtime(self._clock()))
+
+    def allow(self, customer: str) -> bool:
+        return self._usage.get((customer, self._day()), 0) < self.limit
+
+    def record(self, customer: str) -> int:
+        key = (customer, self._day())
+        self._usage[key] = self._usage.get(key, 0) + 1
+        return self._usage[key]
+
+    def remaining(self, customer: str) -> int:
+        return max(0, self.limit - self._usage.get((customer, self._day()), 0))
+
