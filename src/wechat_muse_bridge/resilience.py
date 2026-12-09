@@ -64,3 +64,48 @@ def run_with_fallback(handler, send_fallback, record, retries: int = 1):
     except Exception as e:  # noqa: BLE001
         record({"event": "fallback_failed", "error": f"{type(e).__name__}: {e}"})
     return "fallback", None
+
+
+def find_unreplied(inbox_dir, replied_dir):
+    """Return inbox message files whose message_id has no replied marker.
+
+    Startup catch-up (2026-12-10 06:57 evidence): after a daemon restart,
+    messages that arrived during the restart window must be processed
+    within a minute, not wait for the watchdog. Inbox files are named
+    "<seq>-<message_id>.json"; replied markers "<message_id>.done".
+    """
+    import os
+    done = set()
+    if os.path.isdir(replied_dir):
+        done = {f[:-5] for f in os.listdir(replied_dir) if f.endswith(".done")}
+    pending = []
+    if os.path.isdir(inbox_dir):
+        for f in sorted(os.listdir(inbox_dir)):
+            if not f.endswith(".json") or "-" not in f:
+                continue
+            mid = f.split("-", 1)[1][:-5]
+            if mid not in done:
+                pending.append(os.path.join(inbox_dir, f))
+    return pending
+
+
+def call_with_retry(fn, retries: int = 2, backoff_s: float = 1.0, sleep=None):
+    """Retry transient 5xx/network failures; re-raise the last error.
+
+    Image sends hit HTTP 500 (2026-12-10 22:53 evidence) and died silently;
+    sends must retry, then fall back, never vanish.
+    """
+    import time as _time
+    sleep = sleep or _time.sleep
+    last = None
+    for attempt in range(retries + 1):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            last = e
+            msg = str(e)
+            transient = any(s in msg for s in ("500", "502", "503", "504", "timed out", "Timeout", "Connection"))
+            if not transient or attempt == retries:
+                raise
+            sleep(backoff_s * (attempt + 1))
+    raise last  # pragma: no cover

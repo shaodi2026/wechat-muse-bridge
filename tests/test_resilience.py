@@ -1,7 +1,7 @@
 """Regression LOP-047: injected handler failure still replies to customer."""
 import unittest
 
-from wechat_muse_bridge.resilience import run_with_fallback, startup_selfcheck
+from wechat_muse_bridge.resilience import call_with_retry, find_unreplied, run_with_fallback, startup_selfcheck
 
 
 class ResilienceTests(unittest.TestCase):
@@ -34,6 +34,35 @@ class ResilienceTests(unittest.TestCase):
 
         status, result = run_with_fallback(flaky, lambda: None, lambda r: None)
         self.assertEqual((status, result), ("ok", "done"))
+
+    def test_find_unreplied_after_restart(self):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            inbox, replied = os.path.join(d, "inbox"), os.path.join(d, "replied")
+            os.makedirs(inbox); os.makedirs(replied)
+            for seq, mid in ((1, "111"), (2, "222"), (3, "333")):
+                open(os.path.join(inbox, f"{seq}-{mid}.json"), "w").write("{}")
+            open(os.path.join(replied, "111.done"), "w").write("")
+            open(os.path.join(replied, "333.done"), "w").write("")
+            pending = find_unreplied(inbox, replied)
+            self.assertEqual(len(pending), 1)
+            self.assertTrue(pending[0].endswith("2-222.json"))
+
+    def test_call_with_retry_recovers_from_500(self):
+        calls = {"n": 0}
+        def flaky():
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise RuntimeError("HTTP Error 500: Internal Server Error")
+            return "sent"
+        self.assertEqual(call_with_retry(flaky, sleep=lambda s: None), "sent")
+        self.assertEqual(calls["n"], 3)
+
+    def test_call_with_retry_gives_up_after_retries(self):
+        def always500():
+            raise RuntimeError("HTTP Error 500")
+        with self.assertRaises(RuntimeError):
+            call_with_retry(always500, retries=1, sleep=lambda s: None)
 
     def test_startup_selfcheck_all_key_modules_import(self):
         results = startup_selfcheck()
