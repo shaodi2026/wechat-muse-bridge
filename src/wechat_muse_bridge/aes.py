@@ -208,3 +208,23 @@ def decrypt_ecb(key: bytes, data: bytes) -> bytes:
     for off in range(0, len(data), BLOCK_SIZE):
         out.extend(decrypt_block(key, data[off:off + BLOCK_SIZE]))
     return pkcs7_unpad(bytes(out))
+
+
+def decrypt_ecb_tolerant(key: bytes, data: bytes) -> bytes:
+    """Decrypt ECB tolerating truncated/unpadded CDN objects.
+
+    iLink CDN downloads can arrive truncated mid-stream or without PKCS#7
+    padding; strict unpadding then raises and the image is lost. This
+    variant decrypts whole blocks only, skips unpadding when it fails,
+    and truncates at the JPEG EOI marker when present.
+    """
+    usable = len(data) - (len(data) % BLOCK_SIZE)
+    out = bytearray()
+    for off in range(0, usable, BLOCK_SIZE):
+        out.extend(decrypt_block(key, data[off:off + BLOCK_SIZE]))
+    plain = bytes(out)
+    try:
+        return pkcs7_unpad(plain)
+    except Exception:
+        eoi = plain.rfind(b"\xff\xd9")
+        return plain[:eoi + 2] if eoi > 0 else plain
