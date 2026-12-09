@@ -1,0 +1,2 @@
+[console_scripts]
+wechat-muse-bridge = wechat_muse_bridge.cli:main

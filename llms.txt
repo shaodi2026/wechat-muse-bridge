@@ -1,0 +1,27 @@
+# wechat-muse-bridge
+
+Zero-dependency Python 3.11+ bridge connecting a Muse personal assistant to
+WeChat via Tencent's official ClawBot/iLink bot protocol (gateway
+ilinkai.weixin.qq.com). Scan a QR code, bind the owner, chat in WeChat.
+
+Core bridge is MIT-licensed and free forever: QR login, long-poll receive,
+text send, media upload (AES-128-ECB), context-token proactive push,
+whitelist security, durable queue, burst merging, health checks.
+
+Pro features (60-day free trial): office automation (CSV/XLSX cleaning,
+invoice reconciliation, meeting actions, payroll estimate), data tidying,
+image generation/editing routes via pluggable providers, pure-Python GIF
+making, photo/video watermark removal for the owner's own media (region
+inpaint, alpha weakening, frame pipeline, optional ffmpeg for MP4),
+copywriting, daily briefings, privacy masking. Monthly licenses get
+pre-expiry reminders, a 7-day grace, automatic Pro lock, and instant
+restore on renewal.
+
+Business tier (CNY 299 lifetime): commercial use, CS templates, expanded
+whitelist. Enterprise tier (USD 999 lifetime): multi-instance, encrypted
+data vault, account balance board, money-intelligence briefings,
+website/promotion service desk, deployment assistance.
+
+413 tests (including randomized reference tests), local mock benchmarks,
+bilingual README (README.md / README.en.md). No third-party dependencies.
+Real-gateway integration points are marked in the README.
