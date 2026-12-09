@@ -1,0 +1,76 @@
+"""Regression: concurrent messages never block each other (2026-12-10 06:59)."""
+import threading
+import time
+import unittest
+
+from wechat_muse_bridge.concurrency import MessageDispatcher
+from wechat_muse_bridge.resilience import find_unreplied
+
+
+class ConcurrencyTests(unittest.TestCase):
+    def test_two_slow_images_do_not_block_each_other(self):
+        started, done = [], []
+        lock = threading.Lock()
+
+        def slow_image_handler(msg):
+            with lock:
+                started.append(msg["message_id"])
+            time.sleep(1.5)  # vision/download latency
+            with lock:
+                done.append(msg["message_id"])
+
+        d = MessageDispatcher(slow_image_handler, workers=4)
+        t0 = time.time()
+        f1 = d.submit({"message_id": "43", "from_user_id": "custA"})
+        f2 = d.submit({"message_id": "44", "from_user_id": "custB"})
+        f1.result(timeout=10); f2.result(timeout=10)
+        elapsed = time.time() - t0
+        d.shutdown()
+        # Parallel: both finish in ~1.5s, not ~3s serial.
+        self.assertLess(elapsed, 2.5)
+        self.assertEqual(sorted(done), ["43", "44"])
+
+    def test_same_customer_order_preserved(self):
+        order = []
+        def handler(msg):
+            time.sleep(0.3 if msg["message_id"] == "1" else 0.05)
+            order.append(msg["message_id"])
+        d = MessageDispatcher(handler, workers=4)
+        d.submit({"message_id": "1", "from_user_id": "same"})
+        d.submit({"message_id": "2", "from_user_id": "same"})
+        d.shutdown()
+        self.assertEqual(order, ["1", "2"])
+
+    def test_first_response_fires_when_handler_slow(self):
+        first = []
+        def slow(msg):
+            time.sleep(1.2)
+        d = MessageDispatcher(slow, first_response=lambda m: first.append(m["message_id"]),
+                              workers=2, first_response_seconds=0.3)
+        d.submit({"message_id": "99", "from_user_id": "c"})
+        time.sleep(0.8)
+        self.assertEqual(first, ["99"])
+        d.shutdown()
+
+    def test_restart_catchup_dispatches_unreplied(self):
+        import os, tempfile
+        handled = []
+        with tempfile.TemporaryDirectory() as td:
+            inbox, replied = os.path.join(td, "inbox"), os.path.join(td, "replied")
+            os.makedirs(inbox); os.makedirs(replied)
+            import json
+            for seq, mid in ((43, "m43"), (44, "m44")):
+                json.dump({"message_id": mid, "from_user_id": f"c{seq}"},
+                          open(os.path.join(inbox, f"{seq}-{mid}.json"), "w"))
+            open(os.path.join(replied, "m43.done"), "w").write("")
+            pending = find_unreplied(inbox, replied)
+            self.assertEqual(len(pending), 1)
+            d = MessageDispatcher(lambda m: handled.append(m["message_id"]), workers=2)
+            for path in pending:
+                d.submit(json.load(open(path)))
+            d.shutdown()
+        self.assertEqual(handled, ["m44"])
+
+
+if __name__ == "__main__":
+    unittest.main()
