@@ -178,39 +178,17 @@ class IlinkClient:
         if not isinstance(descriptor, dict):
             raise IlinkError("media descriptor is not an object")
         media_obj = descriptor.get("media") if isinstance(descriptor.get("media"), dict) else {}
-        url = str(descriptor.get("url") or descriptor.get("download_url")
-                  or descriptor.get("cdn_url") or "")
-        enc_param = str(descriptor.get("encrypt_query_param")
-                        or media_obj.get("encrypt_query_param") or "")
-        if not url and enc_param:
-            import urllib.parse as _up
-            url = ("https://novac2c.cdn.weixin.qq.com/c2c/download"
-                   f"?encrypted_query_param={_up.quote(enc_param, safe='')}")
-        if not url:
-            raise IlinkError("media descriptor has no download URL", descriptor)
-        import http.client as _hc
+        # Solver ladder: full_url first (the bare encrypt_query_param
+        # object can be truncated, e.g. 174720 bytes vs 1,090,944
+        # expected), bounded Range chunks, routes whose Content-Range
+        # total is below the expected size are abandoned early.
+        from .solver import download_with_ladder
         raw_size = int(descriptor.get("mid_size") or descriptor.get("hd_size") or 0)
-        total = raw_size + ((-raw_size) % 16) if raw_size else 0
-        buf = b""
-        last_err: Exception | None = None
-        for _attempt in range(12):
-            req = urllib.request.Request(url, method="GET")
-            if buf:
-                req.add_header("Range", f"bytes={len(buf)}-")
-            try:
-                with self._opener.open(req, timeout=self.config.request_timeout) as resp:
-                    buf += resp.read()
-            except _hc.IncompleteRead as e:
-                buf += e.partial or b""
-            except (urllib.error.URLError, TimeoutError, OSError) as e:
-                last_err = e
-            if total and len(buf) >= total:
-                break
-            if not total and buf:
-                break
-        data = buf[:total] if total else buf
+        data, route = download_with_ladder(
+            descriptor, raw_size, opener=self._opener,
+            deadline_seconds=600)
         if not data:
-            raise IlinkError(f"media download failed: {last_err}")
+            raise IlinkError("media download failed on all routes")
         aeskey = str(descriptor.get("aeskey") or descriptor.get("aes_key")
                      or media_obj.get("aes_key") or media_obj.get("aeskey") or "")
         if aeskey:
