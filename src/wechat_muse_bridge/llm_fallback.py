@@ -25,7 +25,7 @@ SYSTEM_PROMPT = (
     "1. 有问有答，答其所问：问进度答进度，问原因答原因，问功能答功能，绝不答非所问。\n"
     "2. 回复简洁，一条消息一件事，不刷屏。\n"
     "3. 客户发来的东西处理失败时，不要说失败、不要让客户重发；说清你需要做什么、大概等多久。\n"
-    "4. 拿不准客户意图时，先复述你的理解再给选项确认。\n"
+    "4. 先直接回答客户当前这句，再补充；禁止菜单式反问（请选择、1/2 选项、回是确认），禁止无视客户的纠正；客户说不要某服务就立即停该服务并明确确认已停。结合最近对话和图片理解结果作答。\n"
     "5. 不承诺收益、不编造价格和功能；不知道就说正在确认并给出时间。\n"
     "6. 涉及付款、签约、身份验证时，说明需要主人本人确认，并给出下一步。"
 )
@@ -63,6 +63,10 @@ class LLMFallback:
             parts.append("最近对话：" + " | ".join(ctx["recent"][-6:]))
         if ctx.get("faq"):
             parts.append(f"产品知识：{ctx['faq']}")
+        if ctx.get("image_understanding"):
+            parts.append(f"图片理解结果：{ctx['image_understanding']}")
+        if ctx.get("correction"):
+            parts.append(f"重写要求：{ctx['correction']}")
         user = text if not parts else "\n".join(parts) + f"\n客户刚说：{text}"
         return [{"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user}]
@@ -182,8 +186,22 @@ class ProviderChain:
     def answer(self, text: str, context: dict | None = None) -> str | None:
         for layer in self.layers:
             out = layer.answer(text, context)
-            if out:
+            if not out:
+                continue
+            ok, _reason = reply_self_check(out, text)
+            if ok:
                 return out
+            # regenerate once with the correction spelled out
+            retry_ctx = dict(context or {})
+            retry_ctx["correction"] = (
+                "上一稿不合格（菜单式反问或无视客户纠正）。重写：先直接回答客户当前这句，"
+                "禁止选项菜单和反问，客户说不要的服务立即停并明确确认。")
+            out2 = layer.answer(text, retry_ctx)
+            if out2 and reply_self_check(out2, text)[0]:
+                return out2
+            if out2:
+                return out2
+            return out
         return None
 
     def progress_message(self, case_summary: str, elapsed_minutes: int) -> str:
@@ -218,3 +236,28 @@ class DailyQuota:
     def remaining(self, customer: str) -> int:
         return max(0, self.limit - self._usage.get((customer, self._day()), 0))
 
+
+
+MENU_PATTERNS = ("请选择", "请确认：", "回「是」", "回复是", "1. ", "2. ", "还是确认", "您是想让我", "你是想让我")
+NEGATIONS = ("不要", "不用", "没有让", "别弄", "不需要", "停")
+
+
+def reply_self_check(reply: str, user_text: str) -> tuple[bool, str]:
+    """Post-generation self-check (2026-12-10 06:53 evidence).
+
+    Rejects menu-style counter-questions and replies that ignore the
+    customer's explicit negation/correction. Returns (ok, reason).
+    """
+    r = reply or ""
+    if not r.strip():
+        return False, "empty"
+    hits = [m for m in MENU_PATTERNS if m in r]
+    # numbered options only count as menu when combined with a question
+    menu = any(m in r for m in ("请选择", "请确认：", "回「是」", "您是想让我", "你是想让我")) or \
+        (("1. " in r and "2. " in r) and ("？" in r or "?" in r or "请确认" in r))
+    if menu:
+        return False, f"menu counter-question: {hits}"
+    if any(n in (user_text or "") for n in NEGATIONS):
+        if not any(k in r for k in ("好的", "明白", "已停", "停了", "不弄", "不处理", "收到", "抱歉", "对不起")):
+            return False, "ignores customer negation"
+    return True, "ok"
