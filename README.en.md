@@ -39,10 +39,10 @@ trial: 59 days left
 个人版: CNY 10/月 或 CNY 99 买断
 商家版: CNY 299 买断（商用授权+客服模板）
 企业版: USD 999 买断（多实例+部署支持）
-Personal monthly: https://dishaodev.gumroad.com/l/wechat-muse-bridge-pro-monthly
-Personal lifetime: https://dishaodev.gumroad.com/l/wechat-muse-bridge-pro-lifetime
-Business: https://dishaodev.gumroad.com/l/wechat-muse-bridge-business
-Enterprise: https://dishaodev.gumroad.com/l/wechat-muse-bridge-enterprise
+Personal monthly: https://dishaodev.gumroad.com/l/wechat-muse-bridge-pro-personal-monthly
+Personal lifetime: https://dishaodev.gumroad.com/l/wechat-muse-bridge-pro-personal-lifetime
+Business: https://dishaodev.gumroad.com/l/wechat-muse-bridge-business-lifetime
+Enterprise: https://dishaodev.gumroad.com/l/wechat-muse-bridge-enterprise-lifetime
 Activate: wechat-muse-bridge license activate <key>
 ```
 

@@ -29,13 +29,13 @@ from .queue import MessageQueue
 from .security import AccessControl, AuditLog, SessionStore
 
 PAY_URL_MONTHLY = os.environ.get(
-    "WMB_PAY_URL_PERSONAL_MONTHLY", "https://dishaodev.gumroad.com/l/wechat-muse-bridge-pro-monthly")
+    "WMB_PAY_URL_PERSONAL_MONTHLY", "https://dishaodev.gumroad.com/l/wechat-muse-bridge-pro-personal-monthly")
 PAY_URL_LIFETIME = os.environ.get(
-    "WMB_PAY_URL_PERSONAL_LIFETIME", "https://dishaodev.gumroad.com/l/wechat-muse-bridge-pro-lifetime")
+    "WMB_PAY_URL_PERSONAL_LIFETIME", "https://dishaodev.gumroad.com/l/wechat-muse-bridge-pro-personal-lifetime")
 PAY_URL_BUSINESS = os.environ.get(
-    "WMB_PAY_URL_BUSINESS", "https://dishaodev.gumroad.com/l/wechat-muse-bridge-business")
+    "WMB_PAY_URL_BUSINESS", "https://dishaodev.gumroad.com/l/wechat-muse-bridge-business-lifetime")
 PAY_URL_ENTERPRISE = os.environ.get(
-    "WMB_PAY_URL_ENTERPRISE", "https://dishaodev.gumroad.com/l/wechat-muse-bridge-enterprise")
+    "WMB_PAY_URL_ENTERPRISE", "https://dishaodev.gumroad.com/l/wechat-muse-bridge-enterprise-lifetime")
 
 
 def _data_dir(args) -> str:
