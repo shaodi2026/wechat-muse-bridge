@@ -84,9 +84,9 @@ class TestAnswerWhatWasAsked(unittest.TestCase):
         self.assertIn("10元", answer_question("多少钱", self.store, "u1"))
         self.assertIn("去水印", answer_question("你能做什么", self.store, "u1"))
 
-    def test_clarify_restates_instead_of_menu(self):
+    def test_clarify_returns_none_for_llm_direct_answer(self):
         reply = answer_question("帮我弄一下那个", self.store, "u1")
-        self.assertIn("我理解了", reply)
+        self.assertIsNone(reply)
         self.assertEqual(classify_question("帮我弄一下那个"), "clarify")
 
     def test_watermark_question_with_open_case_gives_progress(self):

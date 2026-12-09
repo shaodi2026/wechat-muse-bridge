@@ -232,9 +232,9 @@ def answer_question(text, store, customer):
         if case and case.task == "去水印":
             return case.progress_message()
         return "去水印需要你把图片发我，我收到后大概1-3分钟处理好发回。"
-    # clarify: restate understanding, ask to confirm — never off-topic
-    snippet = (text or "").strip()[:20]
-    return f"你说的「{snippet}」我理解了。你是想让我帮你处理这件事吗？回「是」我就开始，或者直接告诉我想做成什么样。"
+    # clarify: never deflect with a menu. Return None so the LLM layer answers
+    # directly; if no LLM is configured the watchdog's honest fallback applies.
+    return None
 
 # ---- FAQ answers for the questions real users ask most (from public comment
 # ---- research: ban risk, VPN, 24h availability, reply speed, two accounts).
