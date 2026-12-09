@@ -13,6 +13,8 @@ class TestMsg2728(unittest.TestCase):
         self.assertIn("不方便透露", out)
         self.assertIn("帮你", out)
         for b in BANNED: self.assertNotIn(b, out)
+        for leak in ["硅基", "Gemini", "Groq", "智谱", "OpenRouter", "DeepSeek", "个大模型", "家大模型", "gsk_"]:
+            self.assertNotIn(leak, out)
     def test_msg28_accuracy_not_menu(self):
         import tempfile, os
         store = CaseStore(os.path.join(tempfile.mkdtemp(), "cases.json"))
