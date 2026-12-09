@@ -8,7 +8,7 @@ from .ilink import IlinkClient, IlinkConfig, IlinkError, QrStatus
 from .license import LicenseManager
 from .queue import MessageQueue, QueuedMessage
 
-__version__ = "1.7.2"
+__version__ = "1.8.0"
 __all__ = [
     "IlinkClient", "IlinkConfig", "IlinkError", "QrStatus",
     "LicenseManager", "MessageQueue", "QueuedMessage", "__version__",
