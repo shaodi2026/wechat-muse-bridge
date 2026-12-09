@@ -62,3 +62,20 @@ class CrossCheckTests(unittest.TestCase):
             _FakeLayer("https://generativelanguage.googleapis.com/v1beta/openai", 0.0, "PASS"),
         ]
         self.assertFalse(c.cross_check("请选择：1 还是 2？", "客户的问题"))
+
+
+class TakeoverTests(unittest.TestCase):
+    def test_stuck_primary_takeover_within_3s(self):
+        c = ProviderChain.__new__(ProviderChain)
+        c.last_layer = ""; c.last_latency = 0.0; c.takeover_log = {}
+        c.layers = [
+            _FakeLayer("https://api.siliconflow.cn/v1", 5.0, "卡死主模型的迟到回答"),
+            _FakeLayer("https://generativelanguage.googleapis.com/v1beta/openai", 0.4, "接管模型的回答"),
+        ]
+        t0 = time.time()
+        out = c.answer_parallel("客户的问题")
+        elapsed = time.time() - t0
+        self.assertEqual(out, "接管模型的回答")
+        self.assertLess(elapsed, 3.0)
+        self.assertTrue(c.takeover_log.get("takeover"))
+        self.assertIn("siliconflow", c.takeover_log["still_running_past_deadline"][0])

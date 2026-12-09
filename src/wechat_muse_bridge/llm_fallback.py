@@ -181,6 +181,7 @@ class ProviderChain:
         self.layers = [LLMFallback(c, opener=opener) for c in (configs or providers_from_env())]
         self.last_layer = ""
         self.last_latency = 0.0
+        self.takeover_log: dict = {}
 
     @property
     def enabled(self) -> bool:
@@ -237,6 +238,7 @@ class ProviderChain:
         from concurrent.futures import ThreadPoolExecutor, as_completed
         results: dict[int, str | None] = {}
         pool = ThreadPoolExecutor(max_workers=len(self.layers))
+        t0 = time.time()
         futs = {pool.submit(layer.answer, text, context): i
                 for i, layer in enumerate(self.layers)}
         try:
@@ -249,6 +251,18 @@ class ProviderChain:
                 results[i] = out
                 if out and reply_self_check(out, text)[0]:
                     self.last_layer = self.layers[i].config.base_url or f"layer{i}"
+                    self.last_latency = time.time() - t0
+                    # 3s takeover bookkeeping: who was still running past
+                    # 3s, who took over, total time. Late results are
+                    # discarded (pool shutdown without waiting).
+                    pending = [self.layers[j].config.base_url or f"layer{j}"
+                               for f2, j in futs.items() if not f2.done()]
+                    self.takeover_log = {
+                        "winner": self.last_layer,
+                        "total_seconds": round(self.last_latency, 2),
+                        "still_running_past_deadline": pending,
+                        "takeover": bool(pending) and i != 0,
+                    }
                     pool.shutdown(wait=False)
                     return out
         except Exception:  # noqa: BLE001 - timeout: fall through
