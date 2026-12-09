@@ -6,9 +6,12 @@ BANNED = ["回「是」", "请选择", "我理解了。你是想", "请选择您
 
 class TestMsg2728(unittest.TestCase):
     def test_msg27_model_count_direct(self):
+        # 2026-12-10 06:47 privacy rule overrides the earlier msg27口径:
+        # model counts are internal and must be deflected, not answered.
         out = faq_answer("你有几个大模型")
         self.assertIsNotNone(out)
-        self.assertIn("大模型", out)
+        self.assertIn("不方便透露", out)
+        self.assertIn("帮你", out)
         for b in BANNED: self.assertNotIn(b, out)
     def test_msg28_accuracy_not_menu(self):
         import tempfile, os
