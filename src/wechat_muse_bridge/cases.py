@@ -100,7 +100,13 @@ class Case:
         what, mins = TASK_NOTICES.get(self.task, ("处理你说的事", self.promised_minutes))
         return f"收到，我需要{what}，大概需要{mins}分钟。"
 
-    def progress_message(self, now=None, reason="下载有点慢"):
+    def progress_message(self, now=None, reason=None):
+        # Default reason must be true for the task at hand: the old
+        # fixed "下载有点慢" lied for non-download work (round140).
+        if reason is None:
+            reason = ("下载有点慢" if any(k in self.task for k in
+                      ("图片", "视频", "文件", "水印", "翻译"))
+                      else "处理比预计慢了一点")
         mins = self.elapsed_minutes(now)
         return (f"还在处理，已经处理了约{mins}分钟，{reason}，"
                 f"我在继续{self.task}，再需要大概2分钟，好了马上发你。")
