@@ -20,6 +20,18 @@ class ClaimSupplementTests(unittest.TestCase):
             self.assertEqual(rec["reason"], "答非所问")
             self.assertEqual(rec["message_id"], "7536754186493686920")
 
+    def test_claim_record_carries_trace_fields(self):
+        # LOP-070 residual: the claim record is the audit trail for
+        # the supplement; it must carry message_id, reason and time
+        # so quality/privacy review can locate the sent supplement.
+        with tempfile.TemporaryDirectory() as d:
+            claim_supplement(d, "7536780948925649288", "seq58首答答非所问")
+            rec = json.load(open(os.path.join(d, "7536780948925649288.json"),
+                                 encoding="utf-8"))
+            self.assertEqual(rec["message_id"], "7536780948925649288")
+            self.assertEqual(rec["reason"], "seq58首答答非所问")
+            self.assertGreater(rec["claimed_at"], 0)
+
     def test_distinct_inbounds_claim_independently(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertTrue(claim_supplement(d, "111", "内部措辞"))
