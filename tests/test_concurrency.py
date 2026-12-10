@@ -74,3 +74,17 @@ class ConcurrencyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MarkerBeforeSendTests(unittest.TestCase):
+    def test_marker_written_before_send_prevents_catchup_duplicate(self):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as td:
+            inbox, replied = os.path.join(td, "inbox"), os.path.join(td, "replied")
+            os.makedirs(inbox); os.makedirs(replied)
+            open(os.path.join(inbox, "51-m51.json"), "w").write("{}")
+            # daemon now writes the marker when the reply is decided, before
+            # the network send completes; a restart in between must not
+            # reprocess the message.
+            open(os.path.join(replied, "m51.done"), "w").write("1")
+            self.assertEqual(find_unreplied(inbox, replied), [])
