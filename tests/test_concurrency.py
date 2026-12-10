@@ -88,3 +88,24 @@ class MarkerBeforeSendTests(unittest.TestCase):
             # reprocess the message.
             open(os.path.join(replied, "m51.done"), "w").write("1")
             self.assertEqual(find_unreplied(inbox, replied), [])
+
+
+class FirstResponseBudgetTests(unittest.TestCase):
+    def test_first_response_within_3s_all_types(self):
+        for kind, itype in (("text", 1), ("image", 2), ("video", 5)):
+            fired = []
+            def slow_handler(msg):
+                time.sleep(5)
+            d = MessageDispatcher(
+                slow_handler,
+                first_response=lambda m: fired.append(time.time()),
+                workers=2, first_response_seconds=1.0)
+            t0 = time.time()
+            d.submit({"message_id": f"fr-{kind}", "from_user_id": "c",
+                      "item_list": [{"type": itype}]})
+            deadline = time.time() + 4
+            while not fired and time.time() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(fired, kind)
+            self.assertLess(fired[0] - t0, 3.0, kind)
+            d.shutdown(wait=False)
