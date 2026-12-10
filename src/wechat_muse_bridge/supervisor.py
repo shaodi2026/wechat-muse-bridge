@@ -53,6 +53,12 @@ class TimeSupervisor:
     def tick(self, now=None):
         """Run one supervision pass. Returns list of (case_id, action)."""
         now = now or time.time()
+        # Honor case updates written outside this process (watchdog
+        # retroactive/delivered writes) before deciding anyone is
+        # still processing: ticking from stale in-memory state sent
+        # false "still processing" updates after a supplement had
+        # already delivered (seq59, 2026-12-10).
+        self.store.reload_if_changed()
         actions = []
         for case in list(self.store.cases.values()):
             if not case.is_open:

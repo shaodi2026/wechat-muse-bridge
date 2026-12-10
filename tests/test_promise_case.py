@@ -41,6 +41,27 @@ class PromiseCaseFlowTests(unittest.TestCase):
             self.assertEqual(len(sent), 1)
             self.assertIn("设置大模型切换", sent[0][1])
 
+    def test_supplement_delivery_closes_promise_case_by_message(self):
+        # seq59 regression (2026-12-10): the supplement delivered the
+        # promised result but the case stayed processing, so the
+        # supervisor kept sending false progress updates. A supplement
+        # for the exact inbound that opened the case must close it.
+        with tempfile.TemporaryDirectory() as d:
+            store = CaseStore(os.path.join(d, "cases.json"))
+            case = store.open_case("cust1", "kimi", promised_minutes=2,
+                                   message_id="7536781805582850824")
+            store.set_status(case.case_id, "processing")
+            found = store.case_by_message("7536781805582850824")
+            self.assertEqual(found.case_id, case.case_id)
+            store.set_status(found.case_id, "delivered",
+                             "supplement delivered 7536781805582850824")
+            sent = []
+            sup = TimeSupervisor(store, lambda c, t: sent.append((c, t)) or True)
+            actions = sup.tick(now=case.created_at + 10 * 60)
+            self.assertEqual([a for a in actions if a[1] == "progress_update"], [])
+            self.assertEqual(sent, [])
+            self.assertIsNone(store.case_by_message("0000000000000000000"))
+
     def test_pure_qa_opens_no_case(self):
         with tempfile.TemporaryDirectory() as d:
             store = CaseStore(os.path.join(d, "cases.json"))

@@ -50,6 +50,11 @@ class Case:
     last_update_at: float = field(default_factory=time.time)
     attempts: int = 0
     note: str = ""
+    # Inbound message that opened this case (promise cases). Lets a
+    # governed supplement for that exact inbound close the case it
+    # delivered, instead of the supervisor reporting false progress
+    # after delivery (seq59, 2026-12-10).
+    message_id: str = ""
 
     def to_dict(self):
         return {
@@ -59,6 +64,7 @@ class Case:
             "promised_minutes": self.promised_minutes,
             "last_update_at": self.last_update_at,
             "attempts": self.attempts, "note": self.note,
+            "message_id": self.message_id,
         }
 
     @classmethod
@@ -70,6 +76,7 @@ class Case:
             promised_minutes=d.get("promised_minutes", 3),
             last_update_at=d.get("last_update_at", time.time()),
             attempts=d.get("attempts", 0), note=d.get("note", ""),
+            message_id=str(d.get("message_id", "") or ""),
         )
 
     @property
@@ -155,20 +162,39 @@ class CaseStore:
         except OSError:
             pass
 
-    def open_case(self, customer, task, promised_minutes=None):
+    def open_case(self, customer, task, promised_minutes=None, message_id=""):
         self.reload_if_changed()
         # one open case per customer+task: reuse instead of duplicating
         for c in self.cases.values():
             if c.customer == customer and c.task == task and c.is_open:
+                if message_id and not c.message_id:
+                    c.message_id = str(message_id)
+                    self._save()
                 return c
         _, mins = TASK_NOTICES.get(task, ("", 3))
         case = Case(case_id=uuid.uuid4().hex[:12], customer=customer, task=task,
-                    promised_minutes=promised_minutes or mins)
+                    promised_minutes=promised_minutes or mins,
+                    message_id=str(message_id or ""))
         self.cases[case.case_id] = case
         self._save()
         return case
 
+    def case_by_message(self, message_id):
+        """The case opened by one exact inbound message, if any."""
+        mid = str(message_id or "")
+        if not mid:
+            return None
+        self.reload_if_changed()
+        for c in self.cases.values():
+            if c.message_id == mid:
+                return c
+        return None
+
     def set_status(self, case_id, status, note=""):
+        # Merge external writes first so a status change never
+        # overwrites a newer external update (e.g. a watchdog
+        # marking a supplement-delivered case delivered).
+        self.reload_if_changed()
         c = self.cases.get(case_id)
         if not c:
             return None
@@ -287,6 +313,10 @@ FAQ_ANSWERS = {
     "watermark_capacity": "去水印和图片编辑没有设每日张数上限：发一张处理一张，每张大概1-3分钟，好了马上发你；一次发多张会按顺序排队，处理进度会主动告诉你，不会让你干等。",
     "models": "这个不方便透露。我能直接帮你办事：翻译图片文字、去水印、生成图片和视频、整理文件这些都可以，你说要处理什么，我马上办。",
     "model_choice": "可以选。你告诉我主要用途——写代码、写文案、翻译，还是跑量省钱——我按用途推荐并配好；想换随时跟我说一声就切换。用自己的免费密钥时模型任选；托管版我们按你选的模型配，价格逐模型明码标价。",
+    # Public model catalog (seq58): naming public models with their
+    # official links is customer content, not internal disclosure;
+    # the internal count/composition stays protected by "models".
+    "model_list": "给你整理好了，10 个大模型，点链接就能打开对应官网：\n\n😍 DeepSeek（深度求索）：https://www.deepseek.com\n😍 Gemini（谷歌）：https://gemini.google.com\n😍 ChatGPT（OpenAI）：https://chatgpt.com\n😍 Claude（Anthropic）：https://claude.ai\n😍 通义千问（阿里）：https://tongyi.aliyun.com\n😍 Kimi（月之暗面）：https://kimi.moonshot.cn\n😍 豆包（字节）：https://www.doubao.com\n😍 文心一言（百度）：https://yiyan.baidu.com\n😍 智谱清言（GLM）：https://chatglm.cn\n😍 Grok（xAI）：https://grok.com\n\n想让我用哪个模型回复你，直接说名字（比如「用 DeepSeek」），我马上切换。",
 }
 _FAQ_KEYS = [
     ("ban", ("封号", "封", "会不会被封", "风险", "安全吗")),
@@ -306,6 +336,7 @@ _FAQ_KEYS = [
     # product question with a real answer, not an internal-info probe;
     # it must win over the models deflection below.
     ("model_choice", ("选择大模型", "选大模型", "选择模型", "选模型", "换模型", "切换模型", "指定模型", "用哪个模型", "哪个模型好", "自己选模型")),
+    ("model_list", ("10个大模型", "十个大模型", "大模型清单", "模型清单", "有哪些大模型", "列出大模型", "大模型链接", "模型链接", "给我大模型", "大模型名单")),
     ("models", ("几个大模型", "几个模型", "什么模型", "什么大模型", "接了什么模型", "用的什么模型")),
 ]
 
@@ -317,7 +348,8 @@ import re as _re
 _PROMISE_STRONG = ("正在处理", "马上处理", "处理中", "正在调整", "正在设置",
                    "正在生成", "生成中", "正在核对", "正在提取", "重新下载",
                    "处理水印", "好了马上发", "正在为您处理", "正在为你处理",
-                   "正在帮您处理", "正在帮你处理")
+                   "正在帮您处理", "正在帮你处理", "正在整理", "我来整理",
+                   "帮您整理", "帮你整理", "我来帮您整理", "我来帮你整理")
 _PROMISE_OFFER = ("我来处理", "帮您处理", "帮你处理")
 _PROMISE_MINUTES = _re.compile(r"(?:大概|约|需要|等)?\s*(\d+)\s*分钟")
 

@@ -170,7 +170,7 @@ def call_with_retry(fn, retries: int = 2, backoff_s: float = 1.0, sleep=None,
         except Exception as e:  # noqa: BLE001
             last = e
             msg = str(e)
-            transient = any(s in msg for s in ("500", "502", "503", "504", "timed out", "Timeout", "Connection"))
+            transient = any(s in msg.lower() for s in ("500", "502", "503", "504", "timed out", "timeout", "connection", "remote end closed", "remotedisconnected", "broken pipe"))
             if not transient or attempt == retries:
                 raise
             sleep(backoff_s * (attempt + 1))
