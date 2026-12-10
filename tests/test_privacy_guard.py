@@ -49,3 +49,11 @@ class PrivacyGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InternalProcessWordingTests(unittest.TestCase):
+    def test_seq48_process_talk_is_leak(self):
+        self.assertTrue(contains_leak("好的，已停止所有辅助回复。后续将由主系统直接处理您的需求。"))
+
+    def test_short_confirmation_is_clean(self):
+        self.assertFalse(contains_leak("好的，以后只回你要的结果。"))
