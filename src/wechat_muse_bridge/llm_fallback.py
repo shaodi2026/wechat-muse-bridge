@@ -445,4 +445,13 @@ def reply_self_check(reply: str, user_text: str) -> tuple[bool, str]:
     if any(n in (user_text or "") for n in NEGATIONS):
         if not any(k in r for k in ("好的", "明白", "已停", "停了", "不弄", "不处理", "收到", "抱歉", "对不起")):
             return False, "ignores customer negation"
+    # Task-status bleed (seq58, 2026-12-10 21:16): the model answered
+    # a model-list request with case-status boilerplate ("没有进行中
+    # 的案件…哪一个没收到"). Status talk is allowed only when the
+    # customer actually asked about tasks, progress or delivery.
+    _status_markers = ("没有进行中的案件", "此前任务都已经交付", "哪一个没收到",
+                       "任务都已交付", "没有未完成的任务")
+    _task_asks = ("任务", "进度", "没收到", "好了没", "处理完", "案件", "交付", "结果")
+    if any(m in r for m in _status_markers) and not any(k in (user_text or "") for k in _task_asks):
+        return False, "task-status bleed on unrelated question"
     return True, "ok"
