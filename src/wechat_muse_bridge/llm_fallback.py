@@ -77,30 +77,50 @@ class LLMFallback:
         if not self.config.enabled:
             return None
         self.calls += 1
-        payload = {"model": self.config.model,
-                   "messages": self.build_messages(text, context),
-                   "temperature": 0.4}
-        req = urllib.request.Request(
-            self.config.base_url + "/chat/completions",
-            data=json.dumps(payload).encode(), method="POST")
-        req.add_header("Content-Type", "application/json")
-        req.add_header("Authorization", "Bearer " + self.config.api_key)
         cap = self.config.timeout if hard_cap is None else min(self.config.timeout, hard_cap)
         if cap <= 0:
             self.failures += 1
             return None
-        try:
-            from .resilience import hard_call
-            def _fetch():
-                with self._opener(req, timeout=cap) as r:
-                    return json.loads(r.read().decode() or "{}")
-            data = hard_call(_fetch, cap)
-            content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
-            content = (content or "").strip()
-            return content or None
-        except Exception:
-            self.failures += 1
-            return None
+        models = [self.config.model]
+        if "openrouter" in (self.config.base_url or ""):
+            # Free-tier rotation: upstream free models 429/404 often; walk the
+            # free list (env OPENROUTER_FREE_MODELS overrides) within the cap.
+            extra = os.environ.get("OPENROUTER_FREE_MODELS", "").strip()
+            pool = [m.strip() for m in extra.split(",") if m.strip()] or [
+                "nvidia/nemotron-3-ultra-550b-a55b:free",
+                "google/gemma-4-31b-it:free",
+                "google/gemma-4-26b-a4b-it:free",
+                "nvidia/nemotron-3.5-lightning:free",
+            ]
+            models = [self.config.model] + [m for m in pool if m != self.config.model]
+        import time as _time
+        deadline = _time.monotonic() + cap
+        for model in models:
+            remaining = deadline - _time.monotonic()
+            if remaining <= 0:
+                break
+            payload = {"model": model,
+                       "messages": self.build_messages(text, context),
+                       "temperature": 0.4}
+            req = urllib.request.Request(
+                self.config.base_url + "/chat/completions",
+                data=json.dumps(payload).encode(), method="POST")
+            req.add_header("Content-Type", "application/json")
+            req.add_header("Authorization", "Bearer " + self.config.api_key)
+            try:
+                from .resilience import hard_call
+                def _fetch(req=req, remaining=remaining):
+                    with self._opener(req, timeout=remaining) as r:
+                        return json.loads(r.read().decode() or "{}")
+                data = hard_call(_fetch, remaining)
+                content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
+                content = (content or "").strip()
+                if content:
+                    return content
+            except Exception:
+                continue
+        self.failures += 1
+        return None
 
 
     def progress_message(self, case_summary: str, elapsed_minutes: int) -> str:
@@ -149,8 +169,8 @@ PROVIDER_PRESETS = {
              "free_note": "免费层每天1000次请求、20万token，不用绑卡"},
     "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
                "model": "gemini-3.5-flash-lite", "free_note": "AI Studio免费层，不用绑卡"},
-    "openrouter": {"base_url": "https://openrouter.ai/api/v1", "model": "google/gemma-4-31b-it:free",
-                   "free_note": "免费模型每天50次，适合兜底"},
+    "openrouter": {"base_url": "https://openrouter.ai/api/v1", "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+                   "free_note": "免费模型每天50次，适合兜底；2026-12-10 实测 gemma-4-31b-it:free 上游429，改用 nemotron-3-ultra-550b-a55b:free 实测可用"},
     "zhipu": {"base_url": "https://open.bigmodel.cn/api/paas/v4", "model": "glm-4-flash",
               "free_note": "手机号注册，GLM-4-Flash永久免费不用充值，国内直连"},
     "cerebras": {"base_url": "https://api.cerebras.ai/v1", "model": "llama-3.3-70b",
@@ -294,6 +314,44 @@ class ProviderChain:
         return None
 
 
+
+    def judge_within(self, draft: str, user_text: str, elapsed: float,
+                     total_budget: float = 2.8) -> tuple[bool, bool]:
+        """Cross-model judge gated by the first-response budget.
+
+        seq55 evidence (2026-12-10 18:51): draft took ~3s, the judge
+        then failed it and regeneration pushed the customer-visible
+        reply to 5.4s, past the 3s first-response rule. The judge is
+        an extra quality layer on top of the deterministic self-check
+        and leak filter, so it only runs while the total budget still
+        has room: skipped entirely when the draft already ate the
+        budget, capped to the remaining slice otherwise. Returns
+        (passed, judged): judged=False means the draft stands on the
+        deterministic checks alone."""
+        remaining = total_budget - elapsed
+        if remaining < 0.8:
+            return True, False
+        return self.cross_check(draft, user_text,
+                                budget_seconds=min(8.0, remaining)), True
+
+    def answer_fast(self, text: str, context: dict | None = None,
+                    hard_cap: float = 1.8) -> str | None:
+        """Fastest-layer answer for first-response drafts. Never mutates
+        the shared layer order (answer_routed swaps self.layers, which
+        races the main handler's parallel call)."""
+        fast = [l for l in self.layers
+                if any(f in (l.config.base_url or "")
+                       for f in ("groq", "generativelanguage"))]
+        layer = fast[0] if fast else (self.layers[0] if self.layers else None)
+        if layer is None:
+            return None
+        try:
+            out = layer.answer(text, context, hard_cap=hard_cap)
+        except Exception:  # noqa: BLE001
+            return None
+        if out and reply_self_check(out, text)[0]:
+            return out
+        return None
 
     def cross_check(self, draft: str, user_text: str,
                     budget_seconds: float = 8.0) -> bool:
