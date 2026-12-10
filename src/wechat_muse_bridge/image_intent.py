@@ -40,6 +40,12 @@ def decide_image_action(vision: dict, user_text: str = "", recent_texts: list[st
     kind = str(vision.get("kind", "unknown")).lower()
     has_wm = bool(vision.get("has_watermark"))
     explicit = wants_watermark(user_text, recent_texts)
+    # Vision outage (seq61/62, 2026-12-11: 503 -> kind unknown):
+    # an explicit watermark request must still enter the watermark
+    # flow; the flow itself verifies visually while processing.
+    # Concluding "no watermark" from a failed vision call is a defect.
+    if explicit and kind == "unknown":
+        return "watermark"
     if explicit and has_wm:
         return "watermark"
     if explicit and kind in ("photo", "document") and has_wm:

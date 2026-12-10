@@ -454,4 +454,10 @@ def reply_self_check(reply: str, user_text: str) -> tuple[bool, str]:
     _task_asks = ("任务", "进度", "没收到", "好了没", "处理完", "案件", "交付", "结果")
     if any(m in r for m in _status_markers) and not any(k in (user_text or "") for k in _task_asks):
         return False, "task-status bleed on unrelated question"
+    # Resend requests (user定版 2026-12-10: already-sent content is
+    # processed directly, never ask the customer to resend; seq62
+    # vision-outage reply asked for a resend). "不用重新发" is fine.
+    _resend_markers = ("重新发", "再发一次", "重发", "再发送", "重新发送", "再发一遍")
+    if any(m in r for m in _resend_markers) and "不用" not in r and "不要" not in r and "无需" not in r:
+        return False, "asks customer to resend already-sent content"
     return True, "ok"
