@@ -87,3 +87,14 @@ class PreferredRaceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BareNameSwitchTests(unittest.TestCase):
+    def test_bare_zhipu_typo(self):
+        self.assertEqual(detect_switch("智普模型"), ("bigmodel", "智普"))
+
+    def test_bare_name_short(self):
+        self.assertEqual(detect_switch("deepseek"), ("siliconflow", "deepseek"))
+
+    def test_long_mention_not_switch(self):
+        self.assertIsNone(detect_switch("我昨天看了智谱的发布会，讲了很多模型的事情，挺有意思的"))

@@ -23,7 +23,7 @@ PROVIDER_WORDS = (
     ("gemini", "generativelanguage"), ("谷歌", "generativelanguage"),
     ("groq", "groq"),
     ("openrouter", "openrouter"),
-    ("智谱", "bigmodel"), ("glm", "bigmodel"),
+    ("智谱", "bigmodel"), ("智普", "bigmodel"), ("glm", "bigmodel"),
     ("通义", "dashscope"), ("qwen", "dashscope"),
 )
 
@@ -40,7 +40,12 @@ def detect_switch(text: str) -> tuple[str, str] | None:
     if any(w in t for w in RESET_WORDS) and ("模型" in t or "大模型" in t):
         return "", "自动"
     has_switch = any(w in t for w in SWITCH_WORDS)
-    if not has_switch:
+    # Bare model name ("智普模型", seq60; "kimi", seq59) is switch
+    # intent too: a short message naming a provider, or one ending
+    # in 模型， asks to use that model — never deflect it as an
+    # internal-info probe.
+    bare = len(t) <= 12 or t.endswith("模型")
+    if not has_switch and not bare:
         return None
     for word, frag in PROVIDER_WORDS:
         if word in t:
