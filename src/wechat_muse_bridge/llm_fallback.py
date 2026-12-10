@@ -267,19 +267,33 @@ class ProviderChain:
             self.layers = saved
 
     def answer_parallel(self, text: str, context: dict | None = None,
-                        budget_seconds: float = 20.0) -> str | None:
+                        budget_seconds: float = 20.0,
+                        preferred_fragment: str = "") -> str | None:
         """All layers work at once; the first self-check-passing answer
         wins. A slow layer never blocks: after 3s the others are already
-        running with the full context packet (3s takeover rule)."""
+        running with the full context packet (3s takeover rule).
+
+        Customer model choice (seq56/57): when the customer picked a
+        model, that layer gets a head start and the others join 0.8s
+        later, so the chosen model normally answers while the 3s
+        first-response budget stays protected by the race."""
         if not self.layers:
             return None
         if len(self.layers) == 1:
             return self.answer(text, context)
         from concurrent.futures import ThreadPoolExecutor, as_completed
+        from wechat_muse_bridge.model_pref import preferred_layer_index
+        pref_i = preferred_layer_index(self.layers, preferred_fragment)
         results: dict[int, str | None] = {}
         pool = ThreadPoolExecutor(max_workers=len(self.layers))
         t0 = time.time()
-        futs = {pool.submit(layer.answer, text, context): i
+
+        def _run(layer, delay):
+            if delay > 0:
+                time.sleep(delay)
+            return layer.answer(text, context)
+
+        futs = {pool.submit(_run, layer, 0.0 if i == pref_i or pref_i < 0 else 0.8): i
                 for i, layer in enumerate(self.layers)}
         try:
             for fut in as_completed(futs, timeout=budget_seconds):
