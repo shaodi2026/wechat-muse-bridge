@@ -103,7 +103,7 @@ wechat-muse-bridge benchmarks (local mock measurements / 本地 mock 实测)
 | 加密数据保险箱/余额看板 | 无 | 有（企业版） |
 | 赚钱情报/建站工单 | 无 | 有（企业版） |
 | 零依赖 | 部分 | 是（纯标准库） |
-| 自动化测试 | 部分 | 526 个（含随机对照） |
+| 自动化测试 | 部分 | 649 个（含随机对照） |
 
 ## 回复策略：先回复，然后模糊理解需求（v1.1.0）
 
@@ -207,7 +207,7 @@ Pro 功能自首次绑定起免费试用 60 天：第 50、55、59 天各推送�
 ## 开发
 
 ```bash
-PYTHONPATH=src python3 -m unittest discover -s tests   # 526 tests
+PYTHONPATH=src python3 -m unittest discover -s tests   # 649 tests
 PYTHONPATH=src python3 benchmarks/bench.py             # 本地 mock 基准
 ```
 
