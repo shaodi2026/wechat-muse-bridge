@@ -111,14 +111,38 @@ class CaseStore:
     def __init__(self, path):
         self.path = path
         self.cases = {}
+        self._mtime = None
         self._load()
 
     def _load(self):
         try:
             data = json.load(open(self.path, encoding="utf-8"))
             self.cases = {cid: Case.from_dict(d) for cid, d in data.items()}
+            self._mtime = os.path.getmtime(self.path)
         except Exception:
             self.cases = {}
+
+    def reload_if_changed(self):
+        """Merge cases written externally (e.g. a retroactive case
+        for a supplement-resolved request) instead of overwriting
+        them on the next save. External additions join the ledger;
+        for shared ids the newer last_update_at wins."""
+        try:
+            mtime = os.path.getmtime(self.path)
+        except OSError:
+            return
+        if self._mtime is not None and mtime <= self._mtime:
+            return
+        try:
+            data = json.load(open(self.path, encoding="utf-8"))
+        except Exception:
+            return
+        for cid, d in data.items():
+            ext = Case.from_dict(d)
+            cur = self.cases.get(cid)
+            if cur is None or ext.last_update_at > cur.last_update_at:
+                self.cases[cid] = ext
+        self._mtime = mtime
 
     def _save(self):
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
@@ -126,8 +150,13 @@ class CaseStore:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({cid: c.to_dict() for cid, c in self.cases.items()}, f, ensure_ascii=False)
         os.replace(tmp, self.path)
+        try:
+            self._mtime = os.path.getmtime(self.path)
+        except OSError:
+            pass
 
     def open_case(self, customer, task, promised_minutes=None):
+        self.reload_if_changed()
         # one open case per customer+task: reuse instead of duplicating
         for c in self.cases.values():
             if c.customer == customer and c.task == task and c.is_open:
@@ -165,6 +194,7 @@ class CaseStore:
         return c
 
     def open_cases(self, customer=None):
+        self.reload_if_changed()
         return [c for c in self.cases.values()
                 if c.is_open and (customer is None or c.customer == customer)]
 
