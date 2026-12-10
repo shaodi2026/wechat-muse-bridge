@@ -115,6 +115,31 @@ def hard_call(fn, budget_seconds: float):
     return box.get("v")
 
 
+def claim_supplement(supplemented_dir, message_id: str, reason: str) -> bool:
+    """Claim the single allowed supplement for one inbound message.
+
+    LOP-069 audit (2026-12-10): the seq56 correction supplement was
+    sent ad hoc, with no claim record. A supplement is a second
+    customer-visible message for the same inbound, so it is governed:
+    it requires the original reply marker to exist (checked by the
+    caller), it is claimed on disk before sending, and at most one
+    supplement per inbound is ever claimed. Returns True exactly
+    once per message_id."""
+    import json as _json
+    import os as _os
+    import time as _time
+    _os.makedirs(supplemented_dir, exist_ok=True)
+    path = _os.path.join(supplemented_dir, f"{message_id}.json")
+    if _os.path.exists(path):
+        return False
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        _json.dump({"message_id": str(message_id), "reason": reason,
+                    "claimed_at": int(_time.time())}, f, ensure_ascii=False)
+    _os.replace(tmp, path)
+    return True
+
+
 def remaining(deadline_ts: float, margin: float = 0.5) -> float:
     """Seconds left before an absolute deadline, minus a safety margin."""
     import time as _time
