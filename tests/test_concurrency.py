@@ -109,3 +109,48 @@ class FirstResponseBudgetTests(unittest.TestCase):
             self.assertTrue(fired, kind)
             self.assertLess(fired[0] - t0, 3.0, kind)
             d.shutdown(wait=False)
+
+
+class ModelChainDownloadTests(unittest.TestCase):
+    def test_slow_download_first_response_within_3s_and_final_reply(self):
+        fired, final = [], []
+        def handler(msg):
+            time.sleep(4)  # slow download+decrypt inside the chain
+            final.append(msg["message_id"])
+        d = MessageDispatcher(handler, first_response=lambda m: fired.append(time.time()),
+                              workers=2, first_response_seconds=1.0)
+        t0 = time.time()
+        fut = d.submit({"message_id": "img-slow", "from_user_id": "c",
+                        "item_list": [{"type": 2}]})
+        deadline = time.time() + 4
+        while not fired and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(fired)
+        self.assertLess(fired[0] - t0, 3.0)
+        fut.result(timeout=10)
+        self.assertEqual(final, ["img-slow"])
+        d.shutdown()
+
+    def test_truncated_object_parallel_routes_complete(self):
+        import io
+        from wechat_muse_bridge.solver import download_parallel
+        payload = b"\xff\xd8" + b"y" * 3000 + b"\xff\xd9"
+
+        class Resp(io.BytesIO):
+            def __init__(self, data, start):
+                super().__init__(data)
+                self.headers = {"Content-Range": f"bytes {start}-{start+len(data)-1}/{len(payload)}"}
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        class Opener:
+            def open(self, req, timeout=60):
+                rng = req.headers.get("Range", "bytes=0-")
+                start = int(rng.split("=")[1].split("-")[0])
+                return Resp(payload[start:start+1500], start)
+
+        data, route = download_parallel(
+            {"full_url": "https://cdn.example/a", "url": "https://cdn.example/b"},
+            expected_size=999_999, opener=Opener(), deadline_seconds=30, chunk=1500)
+        self.assertEqual(data, payload)
+        self.assertIsNotNone(route)

@@ -138,3 +138,44 @@ class CaseSolver:
                                       note=f"{step} failed: {type(e).__name__}")
         return False, ("这件事我还在处理，刚才几种办法都试过了，下载还是不完整。"
                        "我换个方式继续处理，案件一直挂着，好了马上发你，你不用重发。")
+
+
+def download_parallel(descriptor, expected_size, opener=None,
+                      deadline_seconds=120, chunk=100000, on_attempt=None):
+    """Race all download routes concurrently; first complete route wins.
+
+    Media acquisition lives inside the model chain (user定版 2026-12-10
+    07:07 "让大模型自己下载"): the daemon hands the media reference to
+    the chain and routes race — a stuck route never blocks the others,
+    and the 3s first-response timer runs independently.
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    routes = candidate_urls(descriptor)
+    if not routes:
+        return b"", None
+    if len(routes) == 1:
+        return download_with_ladder(descriptor, expected_size, opener=opener,
+                                    deadline_seconds=deadline_seconds,
+                                    chunk=chunk, on_attempt=on_attempt)
+    def _one(route_url):
+        route, url = route_url
+        single = {"full_url": url} if route == "full_url" else {"url": url}
+        data, got = download_with_ladder(single, expected_size, opener=opener,
+                                         deadline_seconds=deadline_seconds,
+                                         chunk=chunk, on_attempt=on_attempt)
+        return data, (route if got else None)
+    best = b""
+    pool = ThreadPoolExecutor(max_workers=len(routes))
+    futs = [pool.submit(_one, r) for r in routes]
+    try:
+        for fut in as_completed(futs, timeout=deadline_seconds):
+            data, route = fut.result()
+            if len(data) > len(best):
+                best = data
+            if route:
+                pool.shutdown(wait=False)
+                return data, route
+    except Exception:  # noqa: BLE001
+        pass
+    pool.shutdown(wait=False)
+    return best, None
