@@ -2,7 +2,7 @@
 
 把你的 Muse 个人助理接入微信：走腾讯官方 ClawBot / iLink Bot 协议，扫码授权后在微信里直接指挥助理干活——收发消息、主动推送、办公自动化、创作生成、日常助手，一个零依赖 Python 工具搞定。
 
-核心桥接 MIT 免费永久可用；Pro 功能免费试用 60 天。661 个测试全过（含随机对照测试），全部功能对本地 mock 服务器验证，真实网关联调点在文末标明。
+核心桥接 MIT 免费永久可用；Pro 功能免费试用 60 天。666 个测试全过（含随机对照测试），全部功能对本地 mock 服务器验证，真实网关联调点在文末标明。
 
 ## 3 步快速开始
 
@@ -207,7 +207,7 @@ Pro 功能自首次绑定起免费试用 60 天：第 50、55、59 天各推送�
 ## 开发
 
 ```bash
-PYTHONPATH=src python3 -m unittest discover -s tests   # 661 tests
+PYTHONPATH=src python3 -m unittest discover -s tests   # 666 tests
 PYTHONPATH=src python3 benchmarks/bench.py             # 本地 mock 基准
 ```
 
