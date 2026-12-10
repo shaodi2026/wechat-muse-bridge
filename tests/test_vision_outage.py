@@ -24,6 +24,25 @@ class VisionOutageTests(unittest.TestCase):
         ok, _ = reply_self_check("图片收到了，正在处理，不用重新发。", "去水印")
         self.assertTrue(ok)
 
+    # L049 injection trio: 503 / timeout / empty must all land on
+    # the safe branch (explicit request -> watermark flow; no
+    # request -> ask_intent), never a negative conclusion.
+    def test_inject_503_unknown_dict(self):
+        v = {"kind": "unknown", "summary": "", "has_watermark": False, "answer": ""}
+        self.assertEqual(decide_image_action(v, "去水印"), "watermark")
+        self.assertEqual(decide_image_action(v, ""), "ask_intent")
+
+    def test_inject_timeout_dict(self):
+        v = {"kind": "unknown", "summary": "", "has_watermark": False,
+             "answer": "", "timed_out": True}
+        self.assertEqual(decide_image_action(v, "去水印"), "watermark")
+        self.assertEqual(decide_image_action(v, ""), "ask_intent")
+
+    def test_inject_empty_and_none(self):
+        self.assertEqual(decide_image_action({}, "去水印"), "watermark")
+        self.assertEqual(decide_image_action(None, "去水印"), "watermark")
+        self.assertEqual(decide_image_action(None, ""), "ask_intent")
+
 
 if __name__ == "__main__":
     unittest.main()

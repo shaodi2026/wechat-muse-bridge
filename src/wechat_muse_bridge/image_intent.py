@@ -37,6 +37,9 @@ def decide_image_action(vision: dict, user_text: str = "", recent_texts: list[st
     vision: {"kind": "screenshot"|"photo"|"document"|"unknown",
              "summary": str, "has_watermark": bool, "answer": str}
     """
+    # L049: a failed upstream call may hand us None/empty; unknown
+    # must stay unknown, never crash and never read as a negative.
+    vision = vision or {}
     kind = str(vision.get("kind", "unknown")).lower()
     has_wm = bool(vision.get("has_watermark"))
     explicit = wants_watermark(user_text, recent_texts)
