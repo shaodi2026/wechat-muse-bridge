@@ -115,7 +115,8 @@ def hard_call(fn, budget_seconds: float):
     return box.get("v")
 
 
-def claim_supplement(supplemented_dir, message_id: str, reason: str) -> bool:
+def claim_supplement(supplemented_dir, message_id: str, reason: str,
+                     text: str = "") -> bool:
     """Claim the single allowed supplement for one inbound message.
 
     LOP-069 audit (2026-12-10): the seq56 correction supplement was
@@ -135,7 +136,8 @@ def claim_supplement(supplemented_dir, message_id: str, reason: str) -> bool:
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         _json.dump({"message_id": str(message_id), "reason": reason,
-                    "claimed_at": int(_time.time())}, f, ensure_ascii=False)
+                    "claimed_at": int(_time.time()), "text": text},
+                   f, ensure_ascii=False)
     _os.replace(tmp, path)
     return True
 

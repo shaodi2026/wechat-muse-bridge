@@ -31,6 +31,9 @@ class ClaimSupplementTests(unittest.TestCase):
             self.assertEqual(rec["message_id"], "7536780948925649288")
             self.assertEqual(rec["reason"], "seq58首答答非所问")
             self.assertGreater(rec["claimed_at"], 0)
+            claim_supplement(d, "999", "r", "补发全文示例")
+            rec2 = json.load(open(os.path.join(d, "999.json"), encoding="utf-8"))
+            self.assertEqual(rec2["text"], "补发全文示例")
 
     def test_distinct_inbounds_claim_independently(self):
         with tempfile.TemporaryDirectory() as d:

@@ -33,6 +33,9 @@ LEAK_MARKERS = (
     # "已停止所有辅助回复…主系统直接处理" leaked process talk).
     "辅助回复", "主系统", "监管回复", "看门狗", "守护进程", "首响", "接管规则",
     "监管", "交给大模型", "直接交给", "不再介入", "后台监控", "我这边只做",
+    # Routing talk (seq59 supplement review): say "暂时接不了", never
+    # describe internal free/paid routes to the customer.
+    "免费线路", "付费线路", "线路里没有", "聚合线路",
 )
 
 DEFLECTION = "这个不方便透露。我能直接帮你办事：翻译图片文字、去水印、生成图片和视频、整理文件这些都可以，你说要处理什么，我马上办。"
