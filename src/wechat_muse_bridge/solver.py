@@ -71,8 +71,11 @@ def download_with_ladder(descriptor, expected_size, opener=None,
             req = urllib.request.Request(url, method="GET")
             req.add_header("Range", f"bytes={len(buf)}-{end}")
             req.add_header("User-Agent", "Mozilla/5.0")
+            left = route_deadline - time.time()
+            if left <= 0:
+                break
             try:
-                with opener.open(req, timeout=60) as resp:
+                with opener.open(req, timeout=min(60, max(1.0, left))) as resp:
                     crange = resp.headers.get("Content-Range", "")
                     if "/" in crange:
                         try:
@@ -88,7 +91,14 @@ def download_with_ladder(descriptor, expected_size, opener=None,
                                 total = remote_total
                         except ValueError:
                             pass
-                    buf += resp.read()
+                    from .resilience import hard_call as _hard
+                    buf += _hard(resp.read, max(1.0, route_deadline - time.time()))
+            except TimeoutError:
+                # Hard deadline hit mid-chunk: the route budget is
+                # spent; do not sleep-retry past the wall (L035).
+                if on_attempt:
+                    on_attempt(route, f"hard deadline at {len(buf)}")
+                break
             except http.client.IncompleteRead as e:
                 buf += e.partial or b""
             except urllib.error.HTTPError as e:
@@ -96,11 +106,11 @@ def download_with_ladder(descriptor, expected_size, opener=None,
                     on_attempt(route, f"HTTP {e.code} at {len(buf)}")
                 if e.code == 400:
                     break
-                time.sleep(2)
+                time.sleep(min(2, max(0.0, route_deadline - time.time())))
             except Exception as e:  # noqa: BLE001 - ladder keeps going
                 if on_attempt:
                     on_attempt(route, f"{type(e).__name__} at {len(buf)}")
-                time.sleep(2)
+                time.sleep(min(2, max(0.0, route_deadline - time.time())))
             if not total and buf:
                 break
         if len(buf) > len(best):

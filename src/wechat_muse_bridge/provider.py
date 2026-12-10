@@ -73,8 +73,11 @@ class OpenAICompatibleProvider(Provider):
         req.add_header("Content-Type", "application/json")
         req.add_header("Authorization", f"Bearer {self.api_key}")
         try:
-            with self._opener.open(req, timeout=90) as resp:
-                return json.loads(resp.read().decode())
+            from .resilience import hard_call
+            def _fetch():
+                with self._opener.open(req, timeout=90) as resp:
+                    return json.loads(resp.read().decode())
+            return hard_call(_fetch, 90)
         except Exception as e:
             raise ProviderError(f"provider call failed: {e}")
 
@@ -123,8 +126,11 @@ class OpenAICompatibleProvider(Provider):
                        f"multipart/form-data; boundary={boundary}")
         req.add_header("Authorization", f"Bearer {self.api_key}")
         try:
-            with self._opener.open(req, timeout=180) as resp:
-                return json.loads(resp.read().decode())
+            from .resilience import hard_call
+            def _fetch():
+                with self._opener.open(req, timeout=180) as resp:
+                    return json.loads(resp.read().decode())
+            return hard_call(_fetch, 180)
         except Exception as e:
             raise ProviderError(f"provider call failed: {e}")
 

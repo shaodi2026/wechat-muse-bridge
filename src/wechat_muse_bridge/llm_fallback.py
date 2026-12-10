@@ -72,7 +72,8 @@ class LLMFallback:
         return [{"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user}]
 
-    def answer(self, text: str, context: dict | None = None) -> str | None:
+    def answer(self, text: str, context: dict | None = None,
+               hard_cap: float | None = None) -> str | None:
         if not self.config.enabled:
             return None
         self.calls += 1
@@ -84,9 +85,16 @@ class LLMFallback:
             data=json.dumps(payload).encode(), method="POST")
         req.add_header("Content-Type", "application/json")
         req.add_header("Authorization", "Bearer " + self.config.api_key)
+        cap = self.config.timeout if hard_cap is None else min(self.config.timeout, hard_cap)
+        if cap <= 0:
+            self.failures += 1
+            return None
         try:
-            with self._opener(req, timeout=self.config.timeout) as r:
-                data = json.loads(r.read().decode() or "{}")
+            from .resilience import hard_call
+            def _fetch():
+                with self._opener(req, timeout=cap) as r:
+                    return json.loads(r.read().decode() or "{}")
+            data = hard_call(_fetch, cap)
             content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
             content = (content or "").strip()
             return content or None
@@ -188,9 +196,19 @@ class ProviderChain:
     def enabled(self) -> bool:
         return bool(self.layers)
 
-    def answer(self, text: str, context: dict | None = None) -> str | None:
+    def answer(self, text: str, context: dict | None = None,
+               budget_seconds: float = 20.0) -> str | None:
+        # One absolute deadline for the whole chain (L035): each layer
+        # and the regeneration share it; a layer never starts when the
+        # remaining budget cannot cover a meaningful attempt.
+        import time as _time
+        from .resilience import remaining as _remaining
+        deadline = _time.time() + budget_seconds
         for layer in self.layers:
-            out = layer.answer(text, context)
+            left = _remaining(deadline)
+            if left <= 0:
+                break
+            out = layer.answer(text, context, hard_cap=left)
             if not out:
                 continue
             ok, _reason = reply_self_check(out, text)
@@ -201,7 +219,8 @@ class ProviderChain:
             retry_ctx["correction"] = (
                 "上一稿不合格（菜单式反问或无视客户纠正）。重写：先直接回答客户当前这句，"
                 "禁止选项菜单和反问，客户说不要的服务立即停并明确确认。")
-            out2 = layer.answer(text, retry_ctx)
+            left = _remaining(deadline)
+            out2 = layer.answer(text, retry_ctx, hard_cap=left) if left > 0 else None
             if out2 and reply_self_check(out2, text)[0]:
                 return out2
             if out2:
@@ -276,7 +295,8 @@ class ProviderChain:
 
 
 
-    def cross_check(self, draft: str, user_text: str) -> bool:
+    def cross_check(self, draft: str, user_text: str,
+                    budget_seconds: float = 8.0) -> bool:
         """A different model judges the draft: on-topic, no menu
         counter-question, no internal/privacy leak. Runs in parallel
         with deterministic checks in the daemon; failure regenerates."""
@@ -292,7 +312,7 @@ class ProviderChain:
                   "3 没有泄露内部信息（模型、密钥、系统架构、他人隐私）。三项全过只回 PASS，"
                   "任何一项不过只回 FAIL 加一句原因。")
         try:
-            verdict = judge.answer(prompt, {})
+            verdict = judge.answer(prompt, {}, hard_cap=budget_seconds)
         except Exception:  # noqa: BLE001
             return True
         return bool(verdict) and verdict.strip().upper().startswith("PASS")

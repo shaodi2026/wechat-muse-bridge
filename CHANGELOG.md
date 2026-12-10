@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.8.22 — 2026-12-10
+- L035 hard deadlines everywhere: every external call now sits behind a
+  wall-clock deadline (thread-join hard_call), not just a per-read idle
+  timeout. A slow-drip response resets idle timeouts forever — that is
+  how vision hung >5min on a real customer video (seq53).
+- Model chain: one absolute deadline shared by all layers and the
+  regeneration; a layer never starts when the remaining budget is
+  spent. Cross-check judge gets its own capped budget.
+- Downloads: per-chunk hard cap from the route deadline; a hard
+  timeout breaks the route instead of sleep-retrying past the wall.
+- Retries share one budget (call_with_retry budget_seconds); provider
+  chat/transcription calls hard-capped. Injection tests
+  (tests/test_deadlines.py) simulate slow-drip responses and assert
+  cutoff within budget x1.1. 656 tests.
+
+
 ## 1.8.21 — 2026-12-10
 
 - 看门狗重启制动计数改以 daemon.log 的「daemon started」行为准（外部受控重启自动计入，不再低估），跨日日期自最新行向后回推，窗口双端 (now-3600, now]；daemon.log 缺失时回退 watchdog.log。新增注入回归 test_g_external_restarts_counted_from_daemon_log。

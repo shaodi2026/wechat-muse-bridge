@@ -89,7 +89,40 @@ def find_unreplied(inbox_dir, replied_dir):
     return pending
 
 
-def call_with_retry(fn, retries: int = 2, backoff_s: float = 1.0, sleep=None):
+def hard_call(fn, budget_seconds: float):
+    """Run fn() under a hard wall-clock deadline (L035).
+
+    urllib's timeout is a per-read idle timeout: a slow-drip response
+    (a few bytes every few seconds) resets it forever, so total time
+    is unbounded (seq53 vision hung >5min). A thread join is a real
+    wall: after budget_seconds the caller gets TimeoutError and the
+    daemon thread is abandoned. Retries and fallback chains must
+    share one budget computed from an absolute deadline, never refill.
+    """
+    import threading
+    box: dict = {}
+    def _run():
+        try:
+            box["v"] = fn()
+        except BaseException as e:  # noqa: BLE001 - re-raised in caller
+            box["e"] = e
+    t = threading.Thread(target=_run, daemon=True)
+    t.start(); t.join(budget_seconds)
+    if t.is_alive():
+        raise TimeoutError(f"hard deadline {budget_seconds}s exceeded")
+    if "e" in box:
+        raise box["e"]
+    return box.get("v")
+
+
+def remaining(deadline_ts: float, margin: float = 0.5) -> float:
+    """Seconds left before an absolute deadline, minus a safety margin."""
+    import time as _time
+    return deadline_ts - _time.time() - margin
+
+
+def call_with_retry(fn, retries: int = 2, backoff_s: float = 1.0, sleep=None,
+                    budget_seconds: float | None = None):
     """Retry transient 5xx/network failures; re-raise the last error.
 
     Image sends hit HTTP 500 (2026-12-10 22:53 evidence) and died silently;
@@ -97,9 +130,15 @@ def call_with_retry(fn, retries: int = 2, backoff_s: float = 1.0, sleep=None):
     """
     import time as _time
     sleep = sleep or _time.sleep
+    deadline = (_time.time() + budget_seconds) if budget_seconds else None
     last = None
     for attempt in range(retries + 1):
         try:
+            if deadline is not None:
+                left = remaining(deadline)
+                if left <= 0:
+                    raise TimeoutError("retry budget exhausted")
+                return hard_call(fn, left)
             return fn()
         except Exception as e:  # noqa: BLE001
             last = e

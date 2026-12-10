@@ -9,7 +9,7 @@ class _FakeLayer:
     def __init__(self, base_url, delay, reply):
         self.config = LLMConfig(base_url=base_url, api_key="x", model="m")
         self.delay, self.reply = delay, reply
-    def answer(self, text, context=None):
+    def answer(self, text, context=None, hard_cap=None):
         time.sleep(self.delay)
         return self.reply
 
