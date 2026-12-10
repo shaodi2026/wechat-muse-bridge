@@ -39,3 +39,11 @@ class SelfCheckTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ThreeCheckPromptTests(unittest.TestCase):
+    def test_prompt_carries_emotion_first_and_wait_rules(self):
+        from wechat_muse_bridge.llm_fallback import SYSTEM_PROMPT
+        self.assertIn("先用一句话接住情绪", SYSTEM_PROMPT)
+        self.assertIn("等待时说清大概多久", SYSTEM_PROMPT)
+        self.assertIn("顺客户的表达习惯", SYSTEM_PROMPT)
