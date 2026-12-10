@@ -157,6 +157,13 @@ class CaseStore:
             self._save()
         return c
 
+    def reset_attempts(self, case_id):
+        c = self.cases.get(case_id)
+        if c and c.attempts:
+            c.attempts = 0
+            self._save()
+        return c
+
     def open_cases(self, customer=None):
         return [c for c in self.cases.values()
                 if c.is_open and (customer is None or c.customer == customer)]

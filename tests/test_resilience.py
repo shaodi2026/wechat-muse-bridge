@@ -100,6 +100,63 @@ class ResilienceTests(unittest.TestCase):
             self.assertEqual(status, "fallback")
         self.assertEqual(len(sent), 1)
 
+    def test_catchup_completed_zero_replay_unfinished_exactly_once(self):
+        # LOP-048: restart catch-up must send zero for already-marked
+        # messages and exactly one for unfinished ones. Mirrors the
+        # daemon contract (wmb_daemon.py: marker written BEFORE send,
+        # startup catch-up iterates find_unreplied).
+        import os, tempfile
+        from collections import Counter
+        with tempfile.TemporaryDirectory() as d:
+            inbox, replied = os.path.join(d, "inbox"), os.path.join(d, "replied")
+            os.makedirs(inbox); os.makedirs(replied)
+            for seq, mid in ((1, "111"), (2, "222"), (3, "333")):
+                open(os.path.join(inbox, f"{seq}-{mid}.json"), "w").write("{}")
+            # 111: reply completed before the restart (marker + sent).
+            # 222: marker written, crash before send finished (in-flight).
+            # 333: never touched.
+            open(os.path.join(replied, "111.done"), "w").write("1")
+            open(os.path.join(replied, "222.done"), "w").write("1")
+            sends = Counter()
+
+            def catchup():
+                for path in find_unreplied(inbox, replied):
+                    mid = os.path.basename(path).split("-", 1)[1][:-5]
+                    open(os.path.join(replied, f"{mid}.done"), "w").write("1")
+                    sends[mid] += 1
+
+            catchup()
+            self.assertEqual(sends["111"], 0)  # completed: zero replay
+            self.assertEqual(sends["222"], 0)  # marked in-flight: zero replay
+            self.assertEqual(sends["333"], 1)  # unfinished: exactly once
+            catchup()  # second restart: nothing left to replay
+            self.assertEqual(dict(sends), {"333": 1})
+
+    def test_catchup_restart_mid_batch_no_duplicate(self):
+        # LOP-048: a restart landing mid-batch must not duplicate the
+        # message already sent in that batch; each message ends with
+        # exactly one customer-facing send across both catch-ups.
+        import os, tempfile
+        from collections import Counter
+        with tempfile.TemporaryDirectory() as d:
+            inbox, replied = os.path.join(d, "inbox"), os.path.join(d, "replied")
+            os.makedirs(inbox); os.makedirs(replied)
+            for seq, mid in ((1, "111"), (2, "222"), (3, "333")):
+                open(os.path.join(inbox, f"{seq}-{mid}.json"), "w").write("{}")
+            sends = Counter()
+
+            def process_one(path):
+                mid = os.path.basename(path).split("-", 1)[1][:-5]
+                open(os.path.join(replied, f"{mid}.done"), "w").write("1")
+                sends[mid] += 1
+
+            pending = find_unreplied(inbox, replied)
+            process_one(pending[0])  # first batch sends 111, then "restarts"
+            for path in find_unreplied(inbox, replied):  # post-restart catch-up
+                process_one(path)
+            self.assertEqual(dict(sends), {"111": 1, "222": 1, "333": 1})
+            self.assertEqual(find_unreplied(inbox, replied), [])
+
     def test_startup_selfcheck_all_key_modules_import(self):
         results = startup_selfcheck()
         bad = {k: v for k, v in results.items() if v}

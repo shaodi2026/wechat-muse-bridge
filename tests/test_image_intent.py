@@ -9,6 +9,7 @@ from wechat_muse_bridge.image_intent import (
     compose_content_reply,
     compose_watermark_opening,
     decide_image_action,
+    wants_watermark,
 )
 
 WATERMARK_TEMPLATE = "收到图片了。我先看一下水印位置，然后处理"
@@ -58,3 +59,20 @@ class ImageIntentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WatermarkMisroutingRegressionTests(unittest.TestCase):
+    def test_negation_not_watermark(self):
+        self.assertFalse(wants_watermark("不要去水印"))
+        self.assertFalse(wants_watermark("不用去水印了"))
+
+    def test_history_mention_not_watermark(self):
+        self.assertFalse(wants_watermark("看看这张图", ["之前去水印好了吗"]))
+
+    def test_vision_false_respected(self):
+        v = {"kind": "photo", "has_watermark": False, "summary": "风景照", "answer": "山景"}
+        self.assertEqual(decide_image_action(v, "去水印", ["去水印"]), "answer_content")
+
+    def test_explicit_and_visible_watermark(self):
+        v = {"kind": "photo", "has_watermark": True, "summary": "海报"}
+        self.assertEqual(decide_image_action(v, "帮我去水印"), "watermark")
