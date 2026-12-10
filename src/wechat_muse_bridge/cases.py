@@ -279,6 +279,35 @@ _FAQ_KEYS = [
     ("models", ("几个大模型", "几个模型", "什么模型", "什么大模型", "接了什么模型", "用的什么模型")),
 ]
 
+# ---- Promise detection (LOP-070): a reply that promises processing
+# ---- ("正在处理，大概需要2分钟") must open a case so the time
+# ---- supervisor follows up at the promised time. Pure Q&A never does.
+import re as _re
+
+_PROMISE_STRONG = ("正在处理", "马上处理", "处理中", "正在调整", "正在设置",
+                   "正在生成", "生成中", "正在核对", "正在提取", "重新下载",
+                   "处理水印", "好了马上发")
+_PROMISE_OFFER = ("我来处理", "帮您处理", "帮你处理")
+_PROMISE_MINUTES = _re.compile(r"(?:大概|约|需要|等)?\s*(\d+)\s*分钟")
+
+
+def detect_promise(reply: str) -> int | None:
+    """Promised minutes when the reply commits to processing work;
+    None for pure answers and offers. Strong processing verbs commit
+    on their own; offer verbs ("帮你处理") commit only with a
+    duration or completion phrase, and never inside a question."""
+    t = reply or ""
+    m = _PROMISE_MINUTES.search(t)
+    if any(v in t for v in _PROMISE_STRONG):
+        return max(1, int(m.group(1))) if m else 2
+    if any(v in t for v in _PROMISE_OFFER) and "？" not in t and "?" not in t:
+        if m:
+            return max(1, int(m.group(1)))
+        if "发你" in t or "发您" in t:
+            return 2
+    return None
+
+
 def faq_answer(text: str) -> str | None:
     t = (text or "").strip()
     for key, words in _FAQ_KEYS:
