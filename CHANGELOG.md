@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.8.41 — 2026-12-11
+- Self-test fixes (bridge self-test, 12 scenarios): (1) deployment
+  daemon used _REPLIED_GUARD/_SENDING without defining them —
+  every text reply raised NameError after writing the replied
+  marker and before sending, silently losing the reply; both are
+  now defined at module level. (2) recent_texts()/latest_ctx()
+  crashed on a missing inbox directory, killing text handlers on
+  fresh installs; both now return empty context. (3) Image
+  download-failure branch asked the customer to resend and
+  disclosed the failure, violating the customer rules; it now
+  opens a background-retry case and sends the processing script.
+  Regression tests: tests/test_missing_inbox.py (4).
+
 ## 1.8.40 — 2026-12-11
 - Watchdog round306 fixes: the round-interval ALERT now compares
   against the last COMPLETED round line (the worker's first-read
