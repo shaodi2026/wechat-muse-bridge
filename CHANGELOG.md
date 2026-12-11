@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.8.43 — 2026-12-11
+- Self-test round 3 fixes: MessageDispatcher dedupes duplicate
+  message_id submissions (S11 produced 3 replies for one message);
+  text-only messages now carry an explicit no-attachment note so
+  the model asks for the file instead of claiming receipt (S5).
+
+## 1.8.42 — 2026-12-11
+- Self-test round 2 fixes: atomic send-slot claim so the
+  first-response ack can never land after the substantive answer
+  (handler waits briefly for an in-flight ack; order is always
+  ack -> answer); language-matched first-response ack (English
+  customers get an English ack); keyword-overlap gate (generic
+  bigrams excluded) so an off-topic draft falls back to the
+  neutral ack. Regression tests: tests/test_first_response_claim.py (3).
+
 ## 1.8.41 — 2026-12-11
 - Self-test fixes (bridge self-test, 12 scenarios): (1) deployment
   daemon used _REPLIED_GUARD/_SENDING without defining them —

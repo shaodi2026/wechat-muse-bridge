@@ -25,6 +25,7 @@ class MessageDispatcher:
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         self._replied: set[str] = set()
+        self._seen: set[str] = set()
         self._replied_guard = threading.Lock()
         self.errors: list[tuple[str, Exception]] = []
 
@@ -51,6 +52,15 @@ class MessageDispatcher:
     def submit(self, msg: dict):
         mid = str(msg.get("message_id", ""))
         customer = str(msg.get("from_user_id", ""))
+        # Duplicate-submit dedupe (self-test 2026-12-11 S11): the
+        # same message_id submitted twice (restart catch-up racing
+        # the poll loop, or a redelivered update) must produce one
+        # customer-visible reply stream, not two handler runs.
+        with self._replied_guard:
+            if mid and mid in self._seen:
+                return None
+            if mid:
+                self._seen.add(mid)
         if self.first_response:
             threading.Thread(target=self._first_response_timer, args=(msg,),
                              daemon=True).start()
