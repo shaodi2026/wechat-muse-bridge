@@ -35,6 +35,29 @@ mkdir -p "$(dirname "$LOG")" "$(dirname "$LOCK")" 2>/dev/null
 # parsed explicitly as Asia/Shanghai below.
 export TZ=UTC
 
+# Egress proxy env (LOP-121, 2026-12-11): this VM's outbound TLS
+# goes through a runtime egress proxy whose address+token live in
+# https_proxy/SSL_CERT_FILE. A daemon launched from the systemd
+# supervisor chain inherited NO proxy env and every poll died
+# with SSL WRONG_VERSION_NUMBER (303 failures, inbound dead
+# while heartbeat stayed fresh). Keep a 0600 proxy.env snapshot:
+# runs that carry proxy env refresh it; runs without it source
+# it, so every daemon launch sees working egress settings.
+PROXY_ENV="${WMB_PROXY_ENV:-$HOME/.wechat-muse-bridge/proxy.env}"
+if [ -n "${https_proxy:-}" ]; then
+  ( umask 077; {
+      echo "https_proxy=$https_proxy"
+      echo "http_proxy=${http_proxy:-$https_proxy}"
+      echo "HTTPS_PROXY=${HTTPS_PROXY:-$https_proxy}"
+      echo "HTTP_PROXY=${HTTP_PROXY:-$https_proxy}"
+      echo "no_proxy=${no_proxy:-localhost,127.0.0.1}"
+      echo "NO_PROXY=${NO_PROXY:-localhost,127.0.0.1}"
+      [ -n "${SSL_CERT_FILE:-}" ] && echo "SSL_CERT_FILE=$SSL_CERT_FILE"
+    } > "$PROXY_ENV" ) 2>/dev/null
+elif [ -f "$PROXY_ENV" ]; then
+  set -a; . "$PROXY_ENV" 2>/dev/null; set +a
+fi
+
 exec 9>"$LOCK"
 if ! flock -n 9; then
   echo "$(date '+%F %T') skip: another watchdog round in flight (single-flight)" >> "$LOG"

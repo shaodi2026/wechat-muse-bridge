@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.8.45 — 2026-12-11
+- Egress proxy env fix (LOP-121): a daemon launched from the
+  systemd supervisor chain inherited no https_proxy and every
+  poll died with SSL WRONG_VERSION_NUMBER (314 failures, ~26
+  min inbound-dead with a fresh heartbeat). The watchdog now
+  snapshots proxy env to a 0600 proxy.env when present and
+  sources it when absent; the supervisor unit loads it via
+  EnvironmentFile. Recovery is judged by business evidence
+  (poll errors stop), not heartbeat freshness. Tests:
+  test_watchdog_proxy (2).
+
 ## 1.8.44 — 2026-12-11
 - Independent supervision (round311 VM-replacement death went
   undiscovered for 28 min because cron rounds coalesced with the

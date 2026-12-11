@@ -6,6 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment=HOME=/home/hatch
+EnvironmentFile=-/home/hatch/.wechat-muse-bridge/proxy.env
 ExecStart=/usr/bin/python3 /home/hatch/workspace/goals/muse-7/hidden_files/wmb_supervisor.py
 Restart=always
 RestartSec=5
