@@ -129,7 +129,31 @@ def scan_once():
     return acted
 
 
+_EXIT = {"reason": "unknown", "written": False}
+
+
+def _write_exit():
+    # LOP-113: the guard died silently alongside the daemon at
+    # 13:31 CST 2026-12-11; every exit path leaves one reason line.
+    if _EXIT["written"]:
+        return
+    _EXIT["written"] = True
+    try:
+        log("guard exit reason=" + _EXIT["reason"])
+    except Exception:
+        pass
+
+
 def main():
+    import atexit
+    import signal as _signal
+    atexit.register(_write_exit)
+    def _stop(signum, frame):
+        _EXIT["reason"] = f"signal:{signum}"
+        raise SystemExit(0)
+    _signal.signal(_signal.SIGTERM, _stop)
+    _signal.signal(_signal.SIGINT, _stop)
+    _signal.signal(_signal.SIGHUP, _stop)
     log("reply guard started, threshold", THRESHOLD_S, "s")
     while True:
         try:
@@ -142,4 +166,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit as _se:
+        if _EXIT["reason"] == "unknown":
+            _EXIT["reason"] = f"systemexit:{_se.code}"
+        raise
+    except BaseException as _be:
+        _EXIT["reason"] = f"unhandled:{type(_be).__name__}:{str(_be)[:120]}"
+        raise

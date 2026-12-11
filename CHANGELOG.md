@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.8.39 — 2026-12-11
+- Silent-death visibility (LOP-113): daemon and reply guard write
+  one exit-reason line on every in-process exit path (signal /
+  systemexit / unhandled / unknown) via wechat_muse_bridge.exitlog;
+  poll-error streaks are marked at 5/20/60. The watchdog writes an
+  ALERT round-interval line when the previous round is >900s old,
+  and an ALERT died-without-exit-line inference when it restarts a
+  daemon whose log has no exit line after its last start (external
+  kill). Injection tests: tests/test_exitlog.py,
+  tests/test_watchdog_interval.py.
+- Fast first-response send: send_text(fast=True) makes one attempt
+  under a 1.2s hard cap instead of the 30s retry budget (seq63
+  first response was 23.0s). Failure still queues pending text.
+  Injection tests: tests/test_fast_send.py.
+
 ## 1.8.38 — 2026-12-11
 - Reply-guard coverage ALERTs are rate-limited to one line per key
   per 600s (alert_once). The 10s scan loop previously re-alerted
