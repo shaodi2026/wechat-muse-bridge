@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.38 — 2026-12-11
+- Reply-guard coverage ALERTs are rate-limited to one line per key
+  per 600s (alert_once). The 10s scan loop previously re-alerted
+  the same stale pending item every cycle — reply-guard.log grew
+  to 332KB of identical stale lines, burying real signals.
+  Guard shipped in tools/wmb_reply_guard.py with injection tests
+  (tests/test_reply_guard_alerts.py). 716 tests.
+
 ## 1.8.22 — 2026-12-10
 - L035 hard deadlines everywhere: every external call now sits behind a
   wall-clock deadline (thread-join hard_call), not just a per-read idle
