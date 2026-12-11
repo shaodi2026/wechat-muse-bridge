@@ -50,6 +50,11 @@ class WatchdogIntervalTests(unittest.TestCase):
             "WMB_LOG": self.log,
             "WMB_LOCK": self.lock,
             "WMB_ROUNDS_LOG": self.rounds,
+            "WMB_BRIDGE_HOME": self.dir,
+            "WMB_HEALTH_FIVE": os.path.join(self.dir, "health-five.log"),
+            "WMB_EXT_LOG": os.path.join(self.dir, "external-starts.log"),
+            "WMB_EXT_SEEN": os.path.join(self.dir, "external-starts.seen"),
+            "WMB_GUARD_HB": os.path.join(self.dir, "guard-hb.txt"),
             "WMB_DAEMON_LOG": os.path.join(self.dir, "no-daemon.log"),
             "WMB_ALIVE_CMD": f"test -f {self.alive_flag}",
             "WMB_RESTART_CMD": f"touch {self.marker}",
@@ -73,6 +78,17 @@ class WatchdogIntervalTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ALERT round-interval gap_s=", self.log_text())
         self.assertFalse(os.path.exists(self.marker))  # healthy hb: no restart
+
+    def test_first_read_line_does_not_mask_gap(self):
+        # round306 regression: the cron worker writes this round's
+        # first-read line before invoking the watchdog; comparing
+        # against that fresh line hid a real 1084s gap.
+        with open(self.rounds, "w") as f:
+            f.write(f"{ts(3600)} CST round=1 hb_age_s=3 inbox=1 replied=1\n")
+            f.write(f"{ts(5)} CST round=2_first_read hb_age_s=3 inbox=1 replied=1\n")
+        result = self.run_watchdog()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ALERT round-interval gap_s=", self.log_text())
 
     def test_gap_under_900s_silent(self):
         self.seed_rounds(180)

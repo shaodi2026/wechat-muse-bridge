@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.8.40 — 2026-12-11
+- Watchdog round306 fixes: the round-interval ALERT now compares
+  against the last COMPLETED round line (the worker's first-read
+  line for the current round masked a real 1084s gap); accounting
+  reads/writes honor WMB_BRIDGE_HOME / WMB_HEALTH_FIVE hooks so
+  injection tests no longer pollute production health-five.log
+  (8 test rows at 07:02 UTC); grep -c counters no longer emit a
+  double-zero arithmetic error on missing logs. Regression test:
+  test_first_read_line_does_not_mask_gap.
+
 ## 1.8.39 — 2026-12-11
 - Silent-death visibility (LOP-113): daemon and reply guard write
   one exit-reason line on every in-process exit path (signal /
