@@ -1,0 +1,16 @@
+[Unit]
+Description=WeChat bridge independent supervisor (runs watchdog every 30s)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=HOME=/home/hatch
+ExecStart=/usr/bin/python3 /home/hatch/workspace/goals/muse-7/hidden_files/wmb_supervisor.py
+Restart=always
+RestartSec=5
+StandardOutput=append:/home/hatch/.wechat-muse-bridge/supervisor-stdout.log
+StandardError=append:/home/hatch/.wechat-muse-bridge/supervisor-stdout.log
+
+[Install]
+WantedBy=multi-user.target

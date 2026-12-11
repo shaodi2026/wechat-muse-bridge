@@ -110,6 +110,18 @@ class WatchdogBrakeTests(unittest.TestCase):
         self.assertEqual(self.count_braked(), 1)           # exactly one braked line
         self.assertFalse(os.path.exists(self.marker))      # restart path never ran
 
+    def test_g_brake_override_long_death(self):
+        # 2 restarts in the last hour, but the daemon is dead with a
+        # >900s heartbeat: the brake must not lock out recovery.
+        self.seed_log([f"{ts(600)} restarted", f"{ts(300)} restarted"])
+        self.set_heartbeat_age(1000)
+        os.remove(self.alive_flag)  # daemon not alive
+        result = self.run_watchdog()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(os.path.exists(self.marker))  # restart fired
+        joined = "\n".join(self.log_lines())
+        self.assertIn("ALERT brake-override long-death", joined)
+
     def test_b_restart_path_fires_when_below_brake_threshold(self):
         # One restarted line 2 hours ago is outside the window: count 0 < 2.
         self.seed_log([f"{ts(7200)} restarted"])

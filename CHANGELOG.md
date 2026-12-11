@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.8.44 — 2026-12-11
+- Independent supervision (round311 VM-replacement death went
+  undiscovered for 28 min because cron rounds coalesced with the
+  outage): wmb-supervisor systemd service runs the watchdog every
+  30s, decoupled from cron scheduling; the cron watchdog
+  reinstalls it after VM replacement wipes /etc. Brake long-death
+  override: a daemon confirmed dead with heartbeat >900s restarts
+  despite the >=2/hour brake (brake stops loops, not recovery).
+  Watchdog timestamps fixed to UTC (VM replacement flipped local
+  time CST->UTC and broke window math); rounds log parsed as
+  Asia/Shanghai. Tests: brake 7, interval 6.
+
 ## 1.8.43 — 2026-12-11
 - Self-test round 3 fixes: MessageDispatcher dedupes duplicate
   message_id submissions (S11 produced 3 replies for one message);

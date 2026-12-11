@@ -23,7 +23,11 @@ WATCHDOG = os.path.normpath(os.path.join(
 
 
 def ts(seconds_ago):
-    return (datetime.now() - timedelta(seconds=seconds_ago)).strftime("%Y-%m-%d %H:%M:%S")
+    # Rounds log lines are written by the cron worker in CST; the
+    # watchdog parses them as Asia/Shanghai (round312 TZ fix).
+    from zoneinfo import ZoneInfo
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    return (now - timedelta(seconds=seconds_ago)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 @unittest.skipUnless(os.path.isfile(WATCHDOG) and shutil.which("flock") and shutil.which("bash"),
