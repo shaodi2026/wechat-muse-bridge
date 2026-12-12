@@ -47,13 +47,16 @@ class WatchdogIntervalTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
 
-    def run_watchdog(self):
+    def run_watchdog(self, now_epoch=None):
         env = dict(os.environ)
+        if now_epoch is not None:
+            env["WMB_NOW_EPOCH"] = str(now_epoch)
         env.update({
             "WMB_HB": self.hb,
             "WMB_LOG": self.log,
             "WMB_LOCK": self.lock,
             "WMB_ROUNDS_LOG": self.rounds,
+            "WMB_ROUND_ALERT_STATE": os.path.join(self.dir, "round-alert.state"),
             "WMB_BRIDGE_HOME": self.dir,
             "WMB_HEALTH_FIVE": os.path.join(self.dir, "health-five.log"),
             "WMB_EXT_LOG": os.path.join(self.dir, "external-starts.log"),
@@ -104,6 +107,19 @@ class WatchdogIntervalTests(unittest.TestCase):
         result = self.run_watchdog()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("ALERT round-interval", self.log_text())
+
+    def test_gap_alert_rate_limited_per_round(self):
+        # 2026-12-12 daily patrol: the supervisor invokes the
+        # watchdog every ~30s, so the gap alert repeated on every
+        # invocation (287 identical lines). Same last_round must
+        # alert at most once per 600s, then alert again.
+        self.seed_rounds(3600)
+        now = int(time.time())
+        self.assertEqual(self.run_watchdog(now).returncode, 0)
+        self.assertEqual(self.run_watchdog(now + 30).returncode, 0)
+        self.assertEqual(self.log_text().count("ALERT round-interval"), 1)
+        self.assertEqual(self.run_watchdog(now + 601).returncode, 0)
+        self.assertEqual(self.log_text().count("ALERT round-interval"), 2)
 
     def test_died_without_exit_line_branch_present(self):
         src = open(WATCHDOG).read()

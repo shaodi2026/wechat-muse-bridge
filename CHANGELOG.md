@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.46 — 2026-12-12
+- Round-interval ALERT rate limit (daily patrol): the supervisor
+  invokes the watchdog every ~30s, so a >900s cron-round gap
+  re-alerted on every invocation until the next round completed
+  (287 identical lines). The same last_round now alerts at most
+  once per 600s (round-alert.state); a new completed round
+  resets the throttle. Tests: test_watchdog_interval +1.
+
 ## 1.8.45 — 2026-12-11
 - Egress proxy env fix (LOP-121): a daemon launched from the
   systemd supervisor chain inherited no https_proxy and every

@@ -95,7 +95,18 @@ if [ -f "$ROUNDS_LOG" ]; then
   if [ "$LAST_EPOCH" -gt 0 ]; then
     GAP=$((NOW_EPOCH - LAST_EPOCH))
     if [ "$GAP" -gt 900 ]; then
-      echo "$(date '+%F %T') ALERT round-interval gap_s=$GAP last_round=$LAST_TS (>900s)" >> "$LOG"
+      # Rate-limit (2026-12-12 daily patrol): the supervisor invokes
+      # this script every ~30s, so an unthrottled alert repeated on
+      # every invocation until the next cron round completed (287
+      # identical lines). Same last_round alerts at most once per
+      # 600s; a new completed round resets the throttle.
+      ALERT_STATE="${WMB_ROUND_ALERT_STATE:-$HOME/.wechat-muse-bridge/round-alert.state}"
+      PREV_ROUND=0; PREV_ALERT=0
+      [ -f "$ALERT_STATE" ] && read -r PREV_ROUND PREV_ALERT < "$ALERT_STATE" 2>/dev/null
+      if [ "$PREV_ROUND" != "$LAST_EPOCH" ] || [ $((NOW_EPOCH - PREV_ALERT)) -ge 600 ]; then
+        echo "$(date '+%F %T') ALERT round-interval gap_s=$GAP last_round=$LAST_TS (>900s)" >> "$LOG"
+        echo "$LAST_EPOCH $NOW_EPOCH" > "$ALERT_STATE" 2>/dev/null
+      fi
     fi
   fi
 fi
